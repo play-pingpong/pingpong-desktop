@@ -16,7 +16,12 @@ pub struct Draft {
     /// Query and path parameters
     params: Vec<Entry>,
     pub headers: Vec<Entry>,
+    /// The login: nothing, `inherit`, or an object with its type
+    pub auth: Value,
     pub body: Body,
+    pub checks: Vec<Entry>,
+    /// What is saved from the response
+    pub saves: Vec<Entry>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -65,6 +70,7 @@ impl Draft {
         let part = if is_graphql { "graphql" } else { "http" };
         let details = file.get(part).unwrap_or(&Value::Null);
         let of = |name: &str| details[name].as_str().unwrap_or_default().to_string();
+        let runtime = file.get("runtime").unwrap_or(&Value::Null);
         let body = &details["body"];
         let kind = body["type"].as_str().unwrap_or_default();
         Draft {
@@ -73,6 +79,9 @@ impl Draft {
             url: of("url"),
             params: entries(&details["params"]),
             headers: entries(&details["headers"]),
+            auth: details["auth"].clone(),
+            checks: entries(&runtime["assertions"]),
+            saves: entries(&runtime["actions"]),
             body: match kind {
                 "json" | "text" | "xml" => Body::Text {
                     kind: kind.into(),
@@ -91,6 +100,10 @@ impl Draft {
         let is_named = |entry: &Entry| !text(entry, "name").trim().is_empty();
         draft.params.retain(is_named);
         draft.headers.retain(is_named);
+        draft.saves.retain(|save| {
+            let name = save.get("variable").and_then(|it| it["name"].as_str());
+            name.is_some_and(|name| !name.is_empty())
+        });
         if let Body::Form(fields) = &mut draft.body {
             fields.retain(is_named);
         }
@@ -101,6 +114,29 @@ impl Draft {
     pub fn write(&self, file: &mut Map<String, Value>) {
         let new = self.without_unnamed();
         let old = Draft::read(file);
+        for (name, new, old) in [
+            ("assertions", new.checks, old.checks),
+            ("actions", new.saves, old.saves),
+        ] {
+            if new == old {
+                continue;
+            }
+            let runtime = file.entry("runtime").or_insert_with(|| json!({}));
+            if runtime.is_null() {
+                *runtime = json!({});
+            }
+            let Some(runtime) = runtime.as_object_mut() else {
+                continue;
+            };
+            if new.is_empty() {
+                runtime.shift_remove(name);
+            } else {
+                runtime.insert(name.into(), new.into());
+            }
+            if runtime.is_empty() {
+                file.shift_remove("runtime");
+            }
+        }
         let details = file.entry(new.part).or_insert_with(|| json!({}));
         let Some(details) = details.as_object_mut() else {
             return;
@@ -120,6 +156,11 @@ impl Draft {
             } else if new != old {
                 details.insert(name.into(), new.into());
             }
+        }
+        if new.auth.is_null() && !old.auth.is_null() {
+            details.shift_remove("auth");
+        } else if new.auth != old.auth {
+            details.insert("auth".into(), new.auth);
         }
         if new.body == old.body {
             return;
@@ -430,5 +471,31 @@ http:
         assert!(
             !is_secret(&header("Accept", "text/plain")) && !is_secret(&header("X-Api-Key", " "))
         );
+    }
+
+    #[test]
+    fn writes_the_login_and_what_comes_after() {
+        let file = "info:\n  type: http\nhttp:\n  method: GET\n  url: https://a.test\nruntime:\n  scripts: [] # theirs\n";
+        let mut draft = draft(file);
+        draft.auth = json!({ "type": "bearer", "token": "{{token}}" });
+        draft
+            .checks
+            .push(crate::checks::new_check(crate::checks::STATUS));
+        // One without a name yet stays in the form
+        draft.saves.push(crate::checks::new_save());
+        let text = change_file(file, |file| draft.write(file)).unwrap();
+        assert!(
+            text.contains("scripts: [] # theirs") && !text.contains("actions"),
+            "{text}"
+        );
+        assert!(
+            text.contains("token: \"{{token}}\"") && text.contains("expression: res.status"),
+            "{text}"
+        );
+        let mut again = self::draft(&text);
+        assert_eq!(again, draft.without_unnamed());
+        again.auth = Value::Null;
+        again.checks.clear();
+        assert_eq!(change_file(&text, |file| again.write(file)).unwrap(), file);
     }
 }
