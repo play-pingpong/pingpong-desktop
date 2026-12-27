@@ -4,7 +4,7 @@
 
 The PingPong desktop app opens the project folder on your disk and sends its requests, with the same engine as the [command line](https://github.com/play-pingpong/pingpong-cli).
 
-It is at its very beginning, and there is no download yet.
+It is a beta: you can work with it every day, and some things are still missing. **[Download it for Mac](https://www.playpingpong.app/downloads)**, for macOS 13 or newer and a Mac with an Apple chip. If something goes wrong, [tell us](https://github.com/play-pingpong/pingpong-desktop/issues).
 
 ## What works
 
@@ -73,7 +73,7 @@ Then, for each version:
 1. Set `version` in `Cargo.toml`, and merge that.
 2. Run `just release` on `trunk`. It makes `dist/PingPong.dmg`, signed and checked by Apple. It publishes nothing.
 3. Open it on a Mac that has never seen PingPong.
-4. Make a release `v0.1.0` on GitHub with this file.
+4. Make a release `v0.1.0` on GitHub with this file. The button on the website always takes the file from the latest release, so don't mark it as a pre-release.
 5. Set the version in `public/desktop.json` of the website. Every app with an older one then says that a new one is there.
 
 ## License
