@@ -1,5 +1,5 @@
-//! Where everything is on the disk: the workspaces, the requests that aren't saved yet, and the projects from
-//! somewhere else
+//! Where everything is on the disk: the projects, and their requests that aren't saved yet. A project is a folder with
+//! collections and environments. The files call it a workspace, as other tools do, and people never see that word.
 
 use std::collections::VecDeque;
 use std::fs::{self, File};
@@ -21,14 +21,18 @@ pub struct State {
     pub spaces: Vec<Space>,
 }
 
-/// A workspace, and what belongs to it on this Mac only
+/// A project, and what belongs to it on this Mac only
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Space {
     pub name: String,
     pub folder: PathBuf,
+    /// It gets its files with the first request that is saved in it
+    pub is_new: bool,
+    /// It isn't in the list any more. Opening its folder brings it back as it was.
+    pub is_closed: bool,
     drafts: PathBuf,
-    /// Projects from somewhere else that are shown with it
+    /// Folders from somewhere else that somebody added to it
     pub projects: Vec<Link>,
     pub selected: Option<String>,
     pub environment: Option<String>,
@@ -37,7 +41,7 @@ pub struct Space {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Link {
     pub folder: PathBuf,
-    /// The name of a project that gets its files with the first request that is saved in it
+    /// The name of a collection that gets its files with the first request that is saved in it
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub new: Option<String>,
 }
@@ -45,13 +49,14 @@ pub struct Link {
 /// The folder of the app
 pub struct Store(pub PathBuf);
 
-/// What a chosen folder is
+/// The project in a folder that somebody chose
 #[derive(Debug, PartialEq)]
-pub enum Choice {
-    Workspace(PathBuf),
-    /// The projects in it, or the one it is in
-    Projects(Vec<PathBuf>),
-    New(Link),
+pub struct Found {
+    pub folder: PathBuf,
+    /// Its name, when it has no files yet
+    pub new: Option<String>,
+    /// Collections around it that belong to it
+    pub others: Vec<PathBuf>,
 }
 
 /// Where to save a request
@@ -82,7 +87,7 @@ const EXAMPLE: [(&str, &str); 9] = example![
 ];
 
 impl Store {
-    /// There is always a workspace, also after the file of the app got lost or damaged
+    /// There is always a project, also after the file of the app got lost or damaged
     pub fn load(&self) -> Result<State> {
         let path = self.0.join("state.json");
         let mut state: State = match fs::read(&path) {
@@ -101,15 +106,25 @@ impl Store {
             folders.retain(|folder| folder.join("workspace.yml").is_file());
             folders.sort();
             for folder in folders {
-                self.add(&mut state, folder)?;
+                self.add(&mut state, Found::at(folder))?;
             }
             state.active = 0;
         }
-        if state.spaces.is_empty() {
-            self.create(&mut state, "My workspace")?;
-        }
-        state.active = state.active.min(state.spaces.len() - 1);
+        self.settle(&mut state)?;
         Ok(state)
+    }
+
+    /// Makes sure that a project is open which is still in the list
+    pub fn settle(&self, state: &mut State) -> Result<()> {
+        let is_there = |space: &Space| !space.is_closed;
+        if state.spaces.get(state.active).is_some_and(is_there) {
+            return Ok(());
+        }
+        match state.spaces.iter().position(is_there) {
+            Some(index) => state.active = index,
+            None => self.create(state, "Default project")?,
+        }
+        Ok(())
     }
 
     pub fn save(&self, state: &State) -> Result<()> {
@@ -121,20 +136,42 @@ impl Store {
             .map_err(|error| problem(&path, error))
     }
 
-    /// Makes a workspace in the folder of the app, and opens it
+    /// Makes a project in the folder of the app, and opens it
     pub fn create(&self, state: &mut State, name: &str) -> Result<()> {
         let folder = free(&self.0.join("workspaces"), &slug(name), "");
         create(&folder.join("workspace.yml"), &named(WORKSPACE, name)?)?;
-        self.add(state, folder)
+        self.add(state, Found::at(folder))
     }
 
-    /// Opens a workspace from any folder
-    pub fn add(&self, state: &mut State, folder: PathBuf) -> Result<()> {
+    /// Whether the files of a project are in the folder of the app, and not in one that somebody chose
+    pub fn has(&self, space: &Space) -> bool {
+        space.folder.starts_with(&self.0)
+    }
+
+    /// Opens a project. One that was open before is as it was then.
+    pub fn add(&self, state: &mut State, found: Found) -> Result<()> {
+        let Found {
+            folder,
+            new,
+            others,
+        } = found;
+        let links = |others: Vec<PathBuf>| {
+            let link = |folder| Link { folder, new: None };
+            others.into_iter().map(link).collect::<Vec<_>>()
+        };
         if let Some(index) = state.spaces.iter().position(|space| space.folder == folder) {
             state.active = index;
+            let space = &mut state.spaces[index];
+            space.is_closed = false;
+            for link in links(others) {
+                if !space.projects.iter().any(|it| it.folder == link.folder) {
+                    space.projects.push(link);
+                }
+            }
             return Ok(());
         }
-        let name = Root::read(HOME, &folder).name;
+        let is_new = new.is_some();
+        let name = new.unwrap_or_else(|| Root::read(HOME, &folder).name);
         // Its unsaved requests are still there when only the file of the app got lost
         let taken = |drafts: &PathBuf| state.spaces.iter().any(|space| space.drafts == *drafts);
         let own = self.0.join("drafts").join(slug(&name_of(&folder)));
@@ -153,7 +190,9 @@ impl Store {
         state.spaces.push(Space {
             name,
             folder,
+            is_new,
             drafts,
+            projects: links(others),
             ..Space::default()
         });
         state.active = state.spaces.len() - 1;
@@ -162,11 +201,27 @@ impl Store {
 }
 
 impl Space {
+    /// What is unsaved goes to the Trash with a project of the app
+    pub fn folders(&self) -> [&Path; 2] {
+        [&self.folder, &self.drafts]
+    }
+
+    /// Whether another collection can be in it. One that is nothing but a collection has no place for it.
+    pub fn can_grow(&self) -> bool {
+        !self.folder.join("opencollection.yml").is_file()
+    }
+
+    fn home(&self) -> Root {
+        if self.is_new && !is_project(&self.folder) {
+            let mut home = Root::planned(HOME, &self.folder, self.name.clone());
+            home.collections.clear();
+            return home;
+        }
+        Root::read(HOME, &self.folder)
+    }
+
     pub fn open(&self) -> Opened {
-        let mut roots = vec![
-            Root::read(DRAFTS, &self.drafts),
-            Root::read(HOME, &self.folder),
-        ];
+        let mut roots = vec![Root::read(DRAFTS, &self.drafts), self.home()];
         for Link { folder, new } in &self.projects {
             let key = folder.to_string_lossy();
             roots.push(match new {
@@ -182,7 +237,7 @@ impl Space {
 
 /// A new request that isn't saved anywhere yet, or the one that nobody has typed in so far
 pub fn new_request(opened: &Opened) -> Result<String> {
-    let root = opened.root(DRAFTS).ok_or("No workspace is open")?;
+    let root = opened.root(DRAFTS).ok_or("No project is open")?;
     let ids = |path: &String| format!("{DRAFTS}|:{path}");
     let paths = root
         .collections
@@ -206,7 +261,7 @@ pub fn keep(opened: &Opened, id: &str, name: &str, target: &Target) -> Result<St
     let text = opened.text(id).ok_or("The request is not there any more")?;
     let (root, collection, folder) = match target {
         Target::NewCollection(name) => {
-            let home = opened.root(HOME).ok_or("No workspace is open")?;
+            let home = opened.root(HOME).ok_or("No project is open")?;
             let path = add_collection(
                 home,
                 name,
@@ -223,7 +278,7 @@ pub fn keep(opened: &Opened, id: &str, name: &str, target: &Target) -> Result<St
     };
     let place = root.folder.join(&collection);
     let main = place.join("opencollection.yml");
-    // A project that was only planned gets its files now
+    // A collection that was only planned gets its files now
     if !main.exists() {
         create(&main, &named(COLLECTION, &root.name)?)?;
     }
@@ -260,29 +315,93 @@ pub fn rename(opened: &Opened, id: &str, name: &str) -> Result<()> {
     )
 }
 
-/// Removes a request, or a collection of the workspace. `remove` gets the file or folder.
+/// Removes a request, or a collection of the project. `remove` gets the file or folder.
 pub fn remove(opened: &Opened, id: &str, remove: &dyn Fn(&Path) -> Result<()>) -> Result<()> {
     let (root, collection, path) = opened.find(id).ok_or("It is not there any more")?;
     if !path.is_empty() {
         return remove(&root.folder.join(&collection.path).join(path));
     }
     if root.key != HOME || collection.path.is_empty() {
-        return Err("Only a collection of the workspace can be removed".into());
+        return Err("Only a collection of the project can be removed".into());
     }
     remove(&root.folder.join(&collection.path))?;
-    change_workspace(root, |list| {
-        list.retain(|entry| entry["path"].as_str().map(tidy) != Some(collection.path.as_str()));
+    unlist(root, &collection.path)
+}
+
+fn unlist(home: &Root, path: &str) -> Result<()> {
+    change_workspace(home, |list| {
+        list.retain(|entry| entry["path"].as_str().map(tidy) != Some(path));
     })
+}
+
+/// Gives the project another name
+pub fn rename_project(opened: &Opened, name: &str) -> Result<()> {
+    let home = opened.root(HOME).ok_or("No project is open")?;
+    let mut paths = ["workspace.yml", "opencollection.yml"].into_iter();
+    // One without files keeps its name in the app until it has some
+    let Some((path, before)) = paths.find_map(|path| Some((path, home.files.get(path)?))) else {
+        return Ok(());
+    };
+    written(
+        write_file(&home.folder, path, before, &named(before, name)?),
+        path,
+    )
+}
+
+/// Moves a collection into another project, with the environments that its requests can use
+pub fn move_collection(opened: &Opened, id: &str, other: &Space) -> Result<()> {
+    let (root, collection, _) = opened.find(id).ok_or("It is not there any more")?;
+    if root.key != HOME || collection.path.is_empty() {
+        return Err("Only a collection of the project can be moved".into());
+    }
+    let there = other.home();
+    check_can_grow(&there)?;
+    let environments = root.files.iter();
+    for (path, text) in environments.filter(|(path, _)| path.starts_with("environments/")) {
+        let copy = there.folder.join(path);
+        // Another one with this name can have other values, so both stay
+        if fs::read_to_string(&copy).ok().as_ref() != Some(text) {
+            let (around, name) = (copy.parent().unwrap_or(&copy), copy.file_stem());
+            let name = name.unwrap_or_default().to_string_lossy();
+            create(&free(around, &name, ".yml"), text)?;
+        }
+    }
+    let from = root.folder.join(&collection.path);
+    let folder = free(&there.folder.join("collections"), &name_of(&from), "");
+    let failed = |error| problem(&folder, error);
+    fs::create_dir_all(folder.parent().unwrap_or(&folder)).map_err(failed)?;
+    // shortcut: only on the same disk, copy and remove it when somebody has projects on two
+    fs::rename(&from, &folder).map_err(failed)?;
+    let path = format!("collections/{}", name_of(&folder));
+    if let Err(problem) = change_workspace(&there, |list| {
+        list.push(json!({ "name": collection.name, "path": path }))
+    }) {
+        fs::rename(&folder, &from).ok();
+        return Err(problem);
+    }
+    unlist(root, &collection.path)
 }
 
 /// Adds the example, and returns the id of its first request
 pub fn add_example(opened: &Opened) -> Result<String> {
-    let home = opened.root(HOME).ok_or("No workspace is open")?;
+    let home = opened.root(HOME).ok_or("No project is open")?;
     let path = add_collection(home, "Example shop", &EXAMPLE)?;
     Ok(format!("{HOME}|{path}:products/list-products.yml"))
 }
 
+/// A project can also be nothing but one collection. Then there is no place for a second one.
+fn check_can_grow(home: &Root) -> Result<()> {
+    if home.can_grow() {
+        return Ok(());
+    }
+    Err(format!(
+        "{} is a single collection, so another one can't be in it.",
+        home.name
+    ))
+}
+
 fn add_collection(home: &Root, name: &str, files: &[(&str, &str)]) -> Result<String> {
+    check_can_grow(home)?;
     let folder = free(&home.folder.join("collections"), &slug(name), "");
     for (path, text) in files {
         create(&folder.join(path), text)?;
@@ -296,10 +415,16 @@ fn add_collection(home: &Root, name: &str, files: &[(&str, &str)]) -> Result<Str
 
 fn change_workspace(home: &Root, change: impl FnOnce(&mut Vec<Value>)) -> Result<()> {
     let path = "workspace.yml";
-    let before = home
-        .files
-        .get(path)
-        .ok_or("The workspace has no workspace.yml")?;
+    let new;
+    let before = match home.files.get(path) {
+        Some(text) => text,
+        // A new project gets its files now
+        None => {
+            new = named(WORKSPACE, &home.name)?;
+            create(&home.folder.join(path), &new)?;
+            &new
+        }
+    };
     let text = change_file(before, |file| {
         let mut list = file
             .get("collections")
@@ -386,25 +511,46 @@ fn problem(path: &Path, error: std::io::Error) -> String {
     format!("{}: {error}", path.display())
 }
 
+fn is_project(folder: &Path) -> bool {
+    let files = ["workspace.yml", "opencollection.yml"];
+    files.iter().any(|file| folder.join(file).is_file())
+}
+
+impl Found {
+    pub fn at(folder: PathBuf) -> Self {
+        Found {
+            folder,
+            new: None,
+            others: Vec::new(),
+        }
+    }
+}
+
 /// No folder is refused. One that has no project gets one, without writing anything yet.
-pub fn look_at(folder: &Path) -> Result<Choice> {
+pub fn look_at(folder: &Path) -> Result<Found> {
     let folder = folder
         .canonicalize()
         .map_err(|error| problem(folder, error))?;
-    if folder.join("opencollection.yml").is_file() {
-        return Ok(Choice::Projects(vec![folder]));
+    // The folder itself, or one that is inside a project
+    if let Some(project) = folder.ancestors().find(|folder| is_project(folder)) {
+        return Ok(Found::at(project.into()));
     }
-    if folder.join("workspace.yml").is_file() {
-        return Ok(Choice::Workspace(folder));
+    let (mut others, is_empty) = search(&folder);
+    if others.len() == 1 {
+        return Ok(Found::at(others.remove(0)));
     }
-    // A folder inside a project
-    let mut around = folder.ancestors().skip(1);
-    if let Some(project) = around.find(|folder| folder.join("opencollection.yml").is_file()) {
-        return Ok(Choice::Projects(vec![project.into()]));
-    }
-    let (inside, is_empty) = search(&folder);
-    if !inside.is_empty() {
-        return Ok(Choice::Projects(inside));
+    // The one that was made for this folder before, also when `pingpong` was taken
+    let is_own = |other: &PathBuf| {
+        let name = name_of(other);
+        let name = name.trim_end_matches(|letter: char| letter == '-' || letter.is_ascii_digit());
+        other.parent() == Some(&folder) && name == "pingpong"
+    };
+    if let Some(index) = others.iter().position(is_own) {
+        let own = others.remove(index);
+        return Ok(Found {
+            others,
+            ..Found::at(own)
+        });
     }
     let new = Some(name_of(&folder));
     // Files of other tools end in .yml too, and would look like broken requests. So the project gets its own folder.
@@ -413,7 +559,11 @@ pub fn look_at(folder: &Path) -> Result<Choice> {
     } else {
         free(&folder, "pingpong", "")
     };
-    Ok(Choice::New(Link { folder, new }))
+    Ok(Found {
+        folder,
+        new,
+        others,
+    })
 }
 
 /// The projects in a folder, and whether it is empty. It ends soon, also when somebody chooses the whole disk.
@@ -443,7 +593,7 @@ fn search(folder: &Path) -> (Vec<PathBuf>, bool) {
                 continue;
             }
             let path = entry.path();
-            if path.join("opencollection.yml").is_file() {
+            if is_project(&path) {
                 found.push(path);
             } else if level < MOST_LEVELS {
                 left.push_back((path, level + 1));
@@ -488,12 +638,12 @@ mod tests {
     }
 
     #[test]
-    fn starts_with_a_workspace() {
+    fn starts_with_a_project() {
         let folder = TestFolder::new(&[("other/a.txt", "")]);
         let (store, mut state) = start(&folder);
         assert_eq!(
             (state.spaces.len(), &*state.spaces[0].name),
-            (1, "My workspace")
+            (1, "Default project")
         );
         assert!(state.spaces[0].open().problems().is_empty());
 
@@ -512,7 +662,7 @@ mod tests {
                 .iter()
                 .map(|space| &*space.name)
                 .collect::<Vec<_>>(),
-            ["My workspace", "Work"]
+            ["Default project", "Work"]
         );
         assert_eq!(names(&again.spaces[0].open()), ["New request"]);
         assert!(store.0.join("state.damaged.json").exists());
@@ -602,51 +752,102 @@ mod tests {
         ]);
         let root = folder.0.canonicalize().unwrap();
         let look = |path: &str| look_at(&root.join(path)).unwrap();
-        let new = |path: &str, name: &str| {
-            Choice::New(Link {
-                folder: root.join(path),
-                new: Some(name.into()),
-            })
+        let at = |path: &str| Found::at(root.join(path));
+        let new = |path: &str, name: &str| Found {
+            new: Some(name.into()),
+            ..at(path)
         };
-        assert_eq!(
-            look("project"),
-            Choice::Projects(vec![root.join("project")])
-        );
-        assert_eq!(
-            look("project/users"),
-            Choice::Projects(vec![root.join("project")])
-        );
-        assert_eq!(look("work"), Choice::Workspace(root.join("work")));
-        assert_eq!(
-            look("mono"),
-            Choice::Projects(vec![root.join("mono/a/api"), root.join("mono/b")])
-        );
+        assert_eq!(look("project"), at("project"));
+        assert_eq!(look("project/users"), at("project"));
+        assert_eq!(look("work"), at("work"));
         assert_eq!(look("empty"), new("empty", "empty"));
         assert_eq!(look("code"), new("code/pingpong", "code"));
+        // Several collections in one folder are one project
+        let others = vec![root.join("mono/a/api"), root.join("mono/b")];
+        let mono = Found {
+            others: others.clone(),
+            ..new("mono/pingpong", "mono")
+        };
+        assert_eq!(look("mono"), mono);
         assert!(look_at(&root.join("gone")).is_err());
 
         // Nothing is written before the first request is saved, and then only in its own folder
-        let (_, mut state) = start(&folder);
-        let space = &mut state.spaces[0];
-        let Choice::New(link) = look("code") else {
-            panic!()
-        };
-        space.projects.push(link);
-        assert_eq!(names(&space.open()), ["code"]);
-        assert!(!root.join("code/pingpong").exists());
+        let (store, mut state) = start(&folder);
+        store.add(&mut state, look("mono")).unwrap();
+        let space = state.spaces[1].clone();
+        assert_eq!((state.active, &*space.name), (1, "mono"));
+        assert_eq!(names(&space.open()), ["Shop", "Shop"]);
+        assert!(!root.join("mono/pingpong").exists());
         let id = new_request(&space.open()).unwrap();
-        let place = space.open().places()[0].0.clone();
-        let kept = keep(&space.open(), &id, "Health", &Target::Place(place)).unwrap();
+        let target = Target::NewCollection("Health".into());
+        let kept = keep(&space.open(), &id, "Health", &target).unwrap();
         assert!(space.open().request(&kept).is_some() && space.open().problems().is_empty());
-        let made: Vec<_> = pingpong_core::read_folder(&root.join("code/pingpong"))
+        let made: Vec<_> = pingpong_core::read_folder(&root.join("mono/pingpong"))
             .unwrap()
             .0
             .into_keys()
             .collect();
-        assert_eq!(made, ["health.yml", "opencollection.yml"]);
         assert_eq!(
-            look("code"),
-            Choice::Projects(vec![root.join("code/pingpong")])
+            made,
+            [
+                "collections/health/health.yml",
+                "collections/health/opencollection.yml",
+                "workspace.yml"
+            ]
         );
+        // It is found again, and is the same project
+        let mono = Found {
+            others,
+            ..at("mono/pingpong")
+        };
+        assert_eq!(look("mono"), mono);
+        state.spaces[1].is_closed = true;
+        state.active = 0;
+        store.add(&mut state, look("mono")).unwrap();
+        assert_eq!((state.active, state.spaces.len()), (1, 2));
+        assert!(!state.spaces[1].is_closed);
+        assert_eq!(names(&state.spaces[1].open()), ["Health", "Shop", "Shop"]);
+    }
+
+    #[test]
+    fn moves_a_collection_into_another_project() {
+        let folder = TestFolder::new(&[("shop/opencollection.yml", SHOP.1), ("code/main.rs", "")]);
+        let root = folder.0.canonicalize().unwrap();
+        let (store, mut state) = start(&folder);
+        let look = |path: &str| look_at(&root.join(path)).unwrap();
+        store.add(&mut state, look("code")).unwrap();
+        store.add(&mut state, look("shop")).unwrap();
+        let [home, code, shop] = &state.spaces[..] else {
+            panic!()
+        };
+        let environment = |value: &str| format!("variables:\n  - name: a\n    value: {value}\n");
+        let write = |space: &Space, path: &str, value: &str| {
+            create(&space.folder.join(path), &environment(value)).unwrap()
+        };
+        write(home, "environments/dev.yml", "1");
+        write(home, "environments/live.yml", "1");
+        let id = add_example(&home.open()).unwrap();
+        let collection = "home|collections/example-shop:";
+        move_collection(&home.open(), collection, code).unwrap();
+        assert!(home.open().nodes().is_empty() && home.open().problems().is_empty());
+        assert_eq!(names(&code.open()), ["Example shop"]);
+        assert_eq!(code.open().environments(&id), ["dev", "live"]);
+
+        // Nothing is replaced there, and an environment that is the same is not there twice
+        write(home, "environments/dev-1.yml", "3");
+        fs::write(home.folder.join("environments/dev.yml"), environment("2")).unwrap();
+        add_example(&home.open()).unwrap();
+        move_collection(&home.open(), collection, code).unwrap();
+        assert_eq!(names(&code.open()), ["Example shop", "Example shop"]);
+        let environments = code.open().environments(&id);
+        assert_eq!(environments, ["dev", "dev-1", "dev-2", "live"]);
+        assert!(code.open().problems().is_empty());
+
+        // A project that is nothing but a collection has no place for another one
+        add_example(&home.open()).unwrap();
+        assert!(!shop.can_grow());
+        assert!(move_collection(&home.open(), collection, shop).is_err());
+        assert!(add_example(&shop.open()).is_err());
+        assert_eq!(names(&home.open()), ["Example shop"]);
     }
 }

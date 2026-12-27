@@ -12,7 +12,7 @@ use gpui_kit::component::{Theme, ThemeRegistry};
 use gpui_kit::*;
 
 use space::Store;
-use window::{Main, NewRequest, NewWorkspace, OpenFolder, SaveAnswer, SaveRequest, Send};
+use window::{Main, NewProject, NewRequest, OpenFolder, SaveAnswer, SaveRequest, Send};
 
 actions!(
     pingpong,
@@ -105,7 +105,7 @@ fn add_menus(cx: &mut App) {
         KeyBinding::new("cmd-m", Minimize, None),
         KeyBinding::new("ctrl-cmd-f", FullScreen, None),
         KeyBinding::new("cmd-n", NewRequest, None),
-        KeyBinding::new("shift-cmd-n", NewWorkspace, None),
+        KeyBinding::new("shift-cmd-n", NewProject, None),
         KeyBinding::new("cmd-o", OpenFolder, None),
         KeyBinding::new("cmd-s", SaveRequest, None),
         KeyBinding::new("cmd-enter", Send, None),
@@ -123,7 +123,7 @@ fn add_menus(cx: &mut App) {
         ]),
         Menu::new("File").items([
             MenuItem::action("New Request", NewRequest),
-            MenuItem::action("New Workspace…", NewWorkspace),
+            MenuItem::action("New Project…", NewProject),
             MenuItem::action("Open Folder…", OpenFolder),
             MenuItem::separator(),
             MenuItem::action("Save Request…", SaveRequest),

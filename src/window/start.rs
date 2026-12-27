@@ -1,4 +1,4 @@
-//! What a new workspace shows, while there is nothing else yet
+//! What a new project shows, while there is nothing else yet
 
 use std::sync::{Arc, LazyLock};
 

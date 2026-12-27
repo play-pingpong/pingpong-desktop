@@ -22,19 +22,19 @@ const MOST_SHOWN: usize = 5_000_000;
 /// Requests that aren't saved in a collection yet. They are files too, in a folder of the app, so everything works
 /// the same with them.
 pub const DRAFTS: &str = "drafts";
-/// The workspace itself
+/// The project itself
 pub const HOME: &str = "home";
 
-/// A workspace or a project, as its files were when it was read
+/// A project, or a folder that somebody added to it, as its files were when it was read
 #[derive(Default)]
 pub struct Root {
-    /// The start of every id in it: `DRAFTS`, `HOME`, or the folder of a project from somewhere else
+    /// The start of every id in it: `DRAFTS`, `HOME`, or the folder that was added
     pub key: String,
     pub folder: PathBuf,
     pub name: String,
-    /// A project has only itself, with an empty path
+    /// Its collections. One that is nothing but a collection has only itself, with an empty path.
     pub collections: Vec<WorkspaceCollection>,
-    /// The environments of a workspace
+    /// The environments that all of its collections share
     shared: BTreeMap<String, Environment>,
     /// Everything that can't be read, except requests, and why
     problems: Vec<(String, String)>,
@@ -70,7 +70,7 @@ pub enum Kind {
 type Place = (String, Option<String>);
 type Saved = HashMap<Place, Map<String, Value>>;
 
-/// Lives as long as the workspace is open, and only in memory
+/// Lives as long as the project is open, and only in memory
 pub struct Session {
     client: Client,
     /// What requests saved from their answers, for one collection and environment. A login of one environment must
@@ -105,7 +105,7 @@ impl Root {
         root
     }
 
-    /// A project that has no files before something is saved in it
+    /// A collection that has no files before something is saved in it
     pub fn planned(key: &str, folder: &Path, name: String) -> Self {
         Root {
             key: key.into(),
@@ -152,6 +152,11 @@ impl Root {
                 .extend(others.map(|(file, problem)| (join(path, file), problem.clone())));
         }
         Ok(())
+    }
+
+    /// Whether another collection can be in it
+    pub fn can_grow(&self) -> bool {
+        !self.files.contains_key("opencollection.yml")
     }
 
     fn id(&self, collection: &WorkspaceCollection, path: &str) -> String {
@@ -203,7 +208,7 @@ impl Opened {
                     });
                 }
             }
-            // A project whose folder is gone stays, so that somebody can take it out of the list
+            // An added folder that is gone stays, so that somebody can take it out of the list
             if root.collections.is_empty() && root.key != DRAFTS && root.key != HOME {
                 nodes.push(Node {
                     id: format!("{}|:", root.key),
@@ -280,8 +285,8 @@ impl Opened {
         self.find(id)?.0.files.get(&self.path(id)?)
     }
 
-    /// The environments that a request can use from around its collection. A project from somewhere else has only its
-    /// own, so that it does the same for everybody who has it.
+    /// The environments that a request can use from around its collection. An added folder has only its own, so that it
+    /// does the same for everybody who has it.
     fn shared(&self, root: &Root) -> &BTreeMap<String, Environment> {
         static NONE: BTreeMap<String, Environment> = BTreeMap::new();
         let key = if root.key == DRAFTS { HOME } else { &root.key };

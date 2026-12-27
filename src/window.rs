@@ -35,7 +35,7 @@ actions!(
     pingpong,
     [
         NewRequest,
-        NewWorkspace,
+        NewProject,
         OpenFolder,
         SaveRequest,
         Send,
@@ -61,9 +61,9 @@ pub struct Main {
     /// A problem that stays until the app starts again
     notice: Option<SharedString>,
     store: Store,
-    /// All workspaces, and which one is open
+    /// All projects, and which one is open
     state: State,
-    /// Nobody has done anything in this workspace yet, so it says how to start
+    /// Nobody has done anything in this project yet, so it says how to start
     is_first: bool,
     /// Where the next request is saved, unless somebody chooses another place
     target: Option<String>,
@@ -298,7 +298,7 @@ impl Main {
         self.read_again(window, cx);
     }
 
-    /// Saves everything at once, for when the workspace closes. The files are read again first, so what another
+    /// Saves everything at once, for when the project closes. The files are read again first, so what another
     /// program wrote elsewhere in them stays.
     fn save_now(&mut self) {
         let mut edits = std::mem::take(&mut self.unsaved);
@@ -336,10 +336,15 @@ impl Main {
             return;
         }
         if let Some(home) = opened.root(HOME) {
-            window.set_window_title(&home.name);
-            self.space_mut().name = home.name.clone();
+            // Without files it is new, or its disk isn't there right now
+            if !home.files.is_empty() {
+                let space = self.space_mut();
+                space.name = home.name.clone();
+                space.is_new = false;
+            }
+            window.set_window_title(&self.space().name);
         }
-        // A planned project has its files now
+        // A planned collection has its files now
         for link in &mut self.space_mut().projects {
             if link.folder.join("opencollection.yml").exists() {
                 link.new = None;
@@ -634,9 +639,9 @@ impl Main {
                                     }),
                             )
                     })
-                    .context_menu(move |_, entry, menu, _, cx| {
+                    .context_menu(move |_, entry, menu, window, cx| {
                         let item = entry.item();
-                        Self::row_menu(&main, &item.id, &item.label, menu, cx)
+                        Self::row_menu(&main, &item.id, &item.label, menu, window, cx)
                     }),
                 ),
             )
@@ -947,9 +952,7 @@ impl Render for Main {
             .on_action(cx.listener(Self::choose_folder))
             .on_action(cx.listener(Self::new_request))
             .on_action(cx.listener(Self::save_request))
-            .on_action(
-                cx.listener(|this, _: &NewWorkspace, window, cx| this.ask_workspace(window, cx)),
-            )
+            .on_action(cx.listener(|this, _: &NewProject, window, cx| this.ask_project(window, cx)))
             .on_drop(cx.listener(|this, folders: &ExternalPaths, window, cx| {
                 this.accept(folders.paths().to_vec(), window, cx)
             }))
@@ -1174,8 +1177,8 @@ mod tests {
         TestFolder::new(&[("empty", "")])
     }
 
-    fn id(folder: &TestFolder, path: &str) -> SharedString {
-        format!("{}|:{path}", folder.0.canonicalize().unwrap().display()).into()
+    fn id(path: &str) -> SharedString {
+        format!("{HOME}|:{path}").into()
     }
 
     fn focus_tree(window: WindowHandle<Root>, main: &Entity<Main>, cx: &mut TestAppContext) {
@@ -1227,7 +1230,7 @@ mod tests {
         // Without an environment nothing can be sent, and the reason is shown
         press(&["cmd-enter"], cx);
         main.read_with(cx, |main, cx| {
-            assert_eq!(main.selected, Some(id(&folder, "a.yml")));
+            assert_eq!(main.selected, Some(id("a.yml")));
             assert!(
                 main.answer()
                     .unwrap()
@@ -1261,7 +1264,7 @@ mod tests {
         press(&["down", "down"], cx);
         press(&["cmd-enter"], cx);
         main.read_with(cx, |main, cx| {
-            assert_eq!(main.selected, Some(id(&folder, "sub/b.yml")));
+            assert_eq!(main.selected, Some(id("sub/b.yml")));
             assert_eq!(
                 (&*main.body.read(cx).value(), main.tab),
                 ("{\n  \"b\": 2\n}", 2)
@@ -1302,7 +1305,7 @@ mod tests {
         .unwrap();
         wait(cx);
         main.read_with(cx, |main, _| {
-            assert!(main.selected.is_none() && !main.methods.contains_key(&id(&folder, "a.yml")))
+            assert!(main.selected.is_none() && !main.methods.contains_key(&id("a.yml")))
         });
     }
     const REQUEST: &str = "# mine\ninfo:\n  name: A\n  type: http\nhttp:\n  method: GET\n  url: ADDRESS/a # here\n  headers:\n    - name: x-a\n      value: \"1\"\n";
@@ -1427,7 +1430,7 @@ mod tests {
         test.press("down");
         assert!(test.file("a.yml").contains("method: PUT"));
         test.main.read_with(test.cx, |main, cx| {
-            assert_eq!(main.selected, Some(id(&test.folder, "b.yml")));
+            assert_eq!(main.selected, Some(id("b.yml")));
             assert_eq!(main.form.read(cx).draft.method, "GET");
         });
         assert_eq!(
@@ -1466,7 +1469,7 @@ mod tests {
             assert_eq!(test.file("a.yml"), others);
             test.press("cmd-enter");
             assert!(test.asked.lock().unwrap().is_empty());
-            let id = id(&test.folder, "a.yml");
+            let id = id("a.yml");
             test.main.read_with(test.cx, |main, cx| {
                 assert!(
                     main.stuck[&id].problem.contains("another program") && main.sending.is_empty()
@@ -1524,6 +1527,13 @@ mod tests {
             self.act(|window, cx| window.press(key, cx));
         }
 
+        /// The keyboard works again when the dialog is gone
+        fn confirm(&mut self) {
+            self.press("enter");
+            self.cx.executor().advance_clock(Duration::from_secs(1));
+            wait(self.cx);
+        }
+
         fn write(&mut self, text: &str) {
             self.act(|window, cx| window.input(text, cx));
         }
@@ -1533,6 +1543,11 @@ mod tests {
             self.act(|window, cx| {
                 main.update(cx, |main, cx| main.accept(vec![folder], window, cx))
             });
+        }
+
+        fn project(&self) -> String {
+            self.main
+                .read_with(self.cx, |main, _| main.space().name.clone())
         }
 
         fn names(&self) -> Vec<String> {
@@ -1596,54 +1611,76 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn takes_any_folder(cx: &mut TestAppContext) {
+    fn opens_every_folder_as_a_project(cx: &mut TestAppContext) {
         let folder = TestFolder::new(&[
             ("shop/docker-compose.yml", "services: {}\n"),
             ("api/opencollection.yml", COLLECTION.1),
             ("api/a.yml", REQUEST),
         ]);
         let mut test = Newcomer::new(app(), cx);
+        test.write("http://localhost/one");
         test.accept(folder.0.join("shop"));
-        assert_eq!(test.names(), ["New request", "shop"]);
-        assert!(
-            test.main
-                .read_with(test.cx, |main, _| main.problem.is_none() && !main.is_first)
-        );
+        assert_eq!(test.project(), "shop");
+        assert_eq!(test.names(), ["New request"]);
         assert!(!folder.0.join("shop/pingpong").exists());
 
-        // The dialog already suggests the new project
         test.press("cmd-s");
         test.write("Health");
-        test.press("enter");
-        assert!(folder.0.join("shop/pingpong/health.yml").is_file());
-        assert!(folder.0.join("shop/pingpong/opencollection.yml").is_file());
+        test.confirm();
+        let saved = folder.0.join("shop/pingpong/collections/my-collection");
+        assert!(saved.join("health.yml").is_file());
 
-        // A project shows its first request, and stays in the list for the next start
+        // A project shows its first request, and only what belongs to it
         test.accept(folder.0.join("api"));
-        assert_eq!(test.names(), ["shop", "Shop"]);
-        assert!(test.main.read_with(test.cx, |main, _| {
-            main.selected.as_ref().unwrap().ends_with("api|:a.yml")
-        }));
+        assert_eq!((&*test.project(), &*test.names()[0]), ("Shop", "Shop"));
+        test.main.read_with(test.cx, |main, _| {
+            assert_eq!(main.selected, Some(id("a.yml")));
+        });
+        // It is nothing but a collection, so the dialog doesn't offer another one
+        test.press("cmd-n");
+        test.press("cmd-s");
+        test.write("B");
+        test.confirm();
+        assert!(folder.0.join("api/b.yml").is_file());
+
+        // Choosing a folder again goes back to where somebody was, also after the next start
+        test.accept(folder.0.join("shop"));
+        assert_eq!(test.names(), ["My collection"]);
         let mut test = Newcomer::new(test.app, cx);
-        assert_eq!(test.names(), ["shop", "Shop"]);
-        // Choosing it again changes nothing
+        assert_eq!(test.project(), "shop");
         test.accept(folder.0.join("api"));
-        assert_eq!(test.names(), ["shop", "Shop"]);
+        test.accept(folder.0.join("api"));
+        test.main.read_with(test.cx, |main, _| {
+            assert_eq!(
+                (main.state.spaces.len(), &main.selected),
+                (3, &Some(id("b.yml")))
+            );
+        });
         test.accept(folder.0.join("nowhere"));
+        assert_eq!(test.project(), "Shop");
         assert!(
             test.main
                 .read_with(test.cx, |main, _| main.problem.is_some())
         );
+
+        // A folder can still be a part of another project
+        let main = test.main.clone();
+        test.act(|window, cx| main.update(cx, |main, cx| main.switch_to(0, window, cx)));
+        assert_eq!(test.names(), ["localhost/one"]);
+        let api = folder.0.join("api");
+        test.act(|window, cx| main.update(cx, |main, cx| main.add_folders(vec![api], window, cx)));
+        assert_eq!(test.names(), ["localhost/one", "Shop"]);
     }
 
     #[gpui_kit::test]
-    fn keeps_workspaces_apart(cx: &mut TestAppContext) {
+    fn keeps_projects_apart(cx: &mut TestAppContext) {
+        let folder = TestFolder::new(&[("shop/a.txt", "")]);
         let mut test = Newcomer::new(app(), cx);
         test.write("http://localhost/one");
         // Switching doesn't lose what was typed a moment ago
         test.press("shift-cmd-n");
         test.write("Work");
-        test.press("enter");
+        test.confirm();
         assert_eq!(test.names(), ["New request"]);
         test.main.read_with(test.cx, |main, _| {
             assert_eq!((main.state.active, &*main.space().name), (1, "Work"));
@@ -1652,11 +1689,26 @@ mod tests {
         let main = test.main.clone();
         test.act(|window, cx| main.update(cx, |main, cx| main.switch_to(0, window, cx)));
         assert_eq!(test.names(), ["localhost/one"]);
-        let test = Newcomer::new(test.app, cx);
-        assert_eq!(
-            test.main
-                .read_with(test.cx, |main, _| main.state.spaces.len()),
-            2
-        );
+        let mut test = Newcomer::new(test.app, cx);
+        assert_eq!(test.project(), "Default project");
+
+        // Closing a project keeps everything for the next time it is opened
+        test.accept(folder.0.join("shop"));
+        test.write("http://localhost/two");
+        let main = test.main.clone();
+        test.act(|window, cx| main.update(cx, |main, cx| main.close_project(window, cx)));
+        assert_eq!(test.project(), "Default project");
+        test.accept(folder.0.join("shop"));
+        assert_eq!(test.names(), ["localhost/two"]);
+
+        // There is always a project, also after the last one is gone
+        test.act(|window, cx| main.update(cx, |main, cx| main.close_project(window, cx)));
+        for project in ["Default project", "Work"] {
+            assert_eq!(test.project(), project);
+            test.act(|window, cx| main.update(cx, |main, cx| main.trash_project(window, cx)));
+        }
+        assert_eq!(test.project(), "Default project");
+        assert_eq!(test.names(), ["New request"]);
+        assert!(folder.0.join("shop/a.txt").is_file());
     }
 }

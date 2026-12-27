@@ -1,4 +1,4 @@
-//! Workspaces, folders, and what can be done with the requests in them
+//! Projects, folders, and what can be done with the requests in them
 
 use std::cell::Cell;
 use std::path::PathBuf;
@@ -12,11 +12,10 @@ use gpui_kit::component::{
     ActiveTheme as _, IconName, Sizable as _, StyledExt as _, WindowExt as _, v_flex,
 };
 use gpui_kit::*;
-use pingpong_core::request_paths;
 
 use super::{Main, NewRequest, OpenFolder, SaveRequest};
-use crate::project::{HOME, Opened, Root, Session, is_draft, join, name_of, short};
-use crate::space::{self, Choice, Link, Space, Target, look_at};
+use crate::project::{HOME, Kind, Node, Opened, Session, is_draft, join, name_of, short};
+use crate::space::{self, Found, Link, Space, State, Store, Target, look_at};
 
 type Act = Box<dyn Fn(&mut Main, &mut Window, &mut Context<Main>)>;
 type Work = Box<dyn FnOnce(&Opened) -> Result<Option<String>, String> + std::marker::Send>;
@@ -30,7 +29,7 @@ pub struct Job {
     is_new: bool,
 }
 
-/// How a request or a collection gets into the Trash. Tests don't fill the real one.
+/// How something gets into the Trash. Tests don't fill the real one.
 fn trash(path: &std::path::Path) -> Result<(), String> {
     if cfg!(test) {
         let removed = if path.is_dir() {
@@ -57,9 +56,8 @@ impl Main {
         self.store.save(&self.state).ok();
     }
 
-    /// Shows the active workspace, with what was open in it
+    /// Shows the active project, with what was open in it
     pub(super) fn enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.save_now();
         let session = match Session::new() {
             Ok(session) => Arc::new(session),
             Err(problem) => {
@@ -67,7 +65,7 @@ impl Main {
                 return cx.notify();
             }
         };
-        // Nothing of the workspace before may be sent to the servers of this one
+        // Nothing of the project before may be sent to the servers of this one
         self.session = Some(session.clone());
         self.opened = None;
         self.answers.clear();
@@ -93,7 +91,8 @@ impl Main {
                 this.show(opened, window, cx);
                 this.is_first = this.nodes.is_empty();
                 let last = this.space().selected.clone().map(SharedString::from);
-                match last.filter(|id| this.methods.contains_key(id)) {
+                let last = last.filter(|id| this.methods.contains_key(id));
+                match last.or_else(|| first(&this.nodes)) {
                     Some(id) => this.select(id, window, cx),
                     None => this.run(
                         None,
@@ -111,7 +110,7 @@ impl Main {
         cx.notify();
     }
 
-    /// Edits that are stuck belong to files of this workspace
+    /// Edits that are stuck belong to files of this project
     fn is_free(&mut self, cx: &mut Context<Self>) -> bool {
         if !self.stuck.is_empty() {
             self.problem = Some("Save or discard your changes first.".into());
@@ -242,6 +241,15 @@ impl Main {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.ask_folders(Self::accept, window, cx);
+    }
+
+    fn ask_folders(
+        &mut self,
+        done: fn(&mut Self, Vec<PathBuf>, &mut Window, &mut Context<Self>),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let options = PathPromptOptions {
             files: false,
             directories: true,
@@ -251,90 +259,104 @@ impl Main {
         let chosen = cx.prompt_for_paths(options);
         cx.spawn_in(window, async move |this, cx| {
             if let Ok(Ok(Some(folders))) = chosen.await {
-                this.update_in(cx, |this, window, cx| this.accept(folders, window, cx))
+                this.update_in(cx, |this, window, cx| done(this, folders, window, cx))
                     .ok();
             }
         })
         .detach();
     }
 
-    /// Takes any folder: a workspace opens, and a project shows up beside the collections
+    /// Takes any folder, and opens the project in it
     pub fn accept(&mut self, folders: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+        let open =
+            |this: &mut Self, projects: Vec<Found>, window: &mut Window, cx: &mut Context<Self>| {
+                let open = |store: &Store, state: &mut State| {
+                    let mut projects = projects.into_iter();
+                    projects.try_for_each(|project| store.add(state, project))
+                };
+                this.go(open, window, cx);
+            };
+        self.look(folders, open, window, cx);
+    }
+
+    /// Shows folders in the project that is open. They stay where they are.
+    pub(super) fn add_folders(
+        &mut self,
+        folders: Vec<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let add =
+            |this: &mut Self, projects: Vec<Found>, window: &mut Window, cx: &mut Context<Self>| {
+                let space = this.space_mut();
+                for project in projects {
+                    let others = project.others.into_iter();
+                    let mut links: Vec<_> =
+                        others.map(|folder| Link { folder, new: None }).collect();
+                    // One without files is only needed when there is nothing else
+                    if project.new.is_none() || links.is_empty() {
+                        let (folder, new) = (project.folder, project.new);
+                        links.push(Link { folder, new });
+                    }
+                    links.retain(|link| {
+                        let mut known = space.projects.iter().map(|known| &known.folder);
+                        link.folder != space.folder && !known.any(|known| *known == link.folder)
+                    });
+                    space.projects.extend(links);
+                }
+                this.is_first = false;
+                this.remember();
+                this.run(None, false, |_| Ok(None), window, cx);
+            };
+        self.look(folders, add, window, cx);
+    }
+
+    fn look(
+        &mut self,
+        folders: Vec<PathBuf>,
+        done: impl FnOnce(&mut Self, Vec<Found>, &mut Window, &mut Context<Self>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let look = cx.background_executor().spawn(async move {
             let folders = folders.into_iter().map(|path| match path.parent() {
                 // A file of the project is as good as its folder
                 Some(folder) if path.is_file() => folder.into(),
                 _ => path,
             });
-            folders.map(|folder| look_at(&folder)).collect::<Vec<_>>()
+            folders
+                .map(|folder| look_at(&folder))
+                .collect::<Result<Vec<_>, _>>()
         });
         cx.spawn_in(window, async move |this, cx| {
-            let choices = look.await;
+            let found = look.await;
             this.update_in(cx, |this, window, cx| {
-                for choice in choices {
-                    match choice {
-                        Ok(Choice::Workspace(folder)) => this.open_workspace(folder, window, cx),
-                        Ok(Choice::Projects(folders)) => {
-                            let links =
-                                folders.into_iter().map(|folder| Link { folder, new: None });
-                            this.link(links.collect(), window, cx);
-                        }
-                        Ok(Choice::New(link)) => this.link(vec![link], window, cx),
-                        Err(problem) => this.problem = Some(problem.into()),
+                let found = match found {
+                    Ok(found) => found,
+                    Err(problem) => {
+                        this.problem = Some(problem.into());
+                        return cx.notify();
+                    }
+                };
+                for Found { folder, new, .. } in &found {
+                    if let Some(name) = new {
+                        // With the folder around it, which is enough to know where that is
+                        let around = folder.parent().map(name_of).unwrap_or_default();
+                        let place = join(&around, &name_of(folder));
+                        window.push_notification(
+                            format!("{name} is ready. Its requests are saved in {place}."),
+                            cx,
+                        );
                     }
                 }
-                cx.notify();
+                done(this, found, window, cx);
             })
             .ok();
         })
         .detach();
     }
 
-    fn open_workspace(&mut self, folder: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        if self.is_free(cx) {
-            match self.store.add(&mut self.state, folder) {
-                Ok(()) => self.enter(window, cx),
-                Err(problem) => self.problem = Some(problem.into()),
-            }
-        }
-    }
-
-    fn link(&mut self, links: Vec<Link>, window: &mut Window, cx: &mut Context<Self>) {
-        for link in &links {
-            if let Some(name) = &link.new {
-                // With the folder around it, which is enough to know where that is
-                let around = link.folder.parent().map(name_of).unwrap_or_default();
-                let place = join(&around, &name_of(&link.folder));
-                window.push_notification(
-                    format!("{name} is ready. Its requests are saved in {place}."),
-                    cx,
-                );
-            }
-            let projects = &mut self.space_mut().projects;
-            if !projects.iter().any(|known| known.folder == link.folder) {
-                projects.push(link.clone());
-            }
-        }
-        self.is_first = false;
-        self.remember();
-        let Some(folder) = links.first().map(|link| link.folder.clone()) else {
-            return;
-        };
-        let key = folder.to_string_lossy().into_owned();
-        self.target = Some(format!("{key}|:"));
-        // Shows its first request, if there is one already
-        let first = move |_: &Opened| {
-            let root = Root::read(&key, &folder);
-            let paths = root
-                .collections
-                .first()
-                .map(|collection| request_paths(&collection.project));
-            Ok(paths.and_then(|paths| Some(format!("{key}|:{}", paths.first()?))))
-        };
-        self.run(None, false, first, window, cx);
-    }
-
-    /// Takes a project out of the sidebar. Its files stay where they are.
+    /// Takes a folder out of the project. Its files stay where they are.
     fn unlink(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_free(cx) {
             let key = key.to_string();
@@ -348,70 +370,178 @@ impl Main {
         }
     }
 
-    // Workspaces
+    // Projects
+
+    /// Changes the list of projects, and shows the one that is active then
+    fn go(
+        &mut self,
+        change: impl FnOnce(&Store, &mut State) -> Result<(), String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.is_free(cx) {
+            return;
+        }
+        let mut state = self.state.clone();
+        let changed = change(&self.store, &mut state);
+        if let Err(problem) = changed.and_then(|()| self.store.settle(&mut state)) {
+            self.problem = Some(problem.into());
+            return cx.notify();
+        }
+        if state.spaces[state.active].folder == self.space().folder {
+            self.state = state;
+            self.remember();
+            return self.run(None, false, |_| Ok(None), window, cx);
+        }
+        // Into the project that is still open
+        self.save_now();
+        self.state = state;
+        self.enter(window, cx);
+    }
 
     pub(super) fn switch_to(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if index != self.state.active && self.is_free(cx) {
-            // Everything is saved into the workspace that is open until then
-            self.save_now();
-            self.state.active = index;
-            self.enter(window, cx);
+        let switch = |_: &Store, state: &mut State| {
+            state.active = index;
+            Ok(())
+        };
+        self.go(switch, window, cx);
+    }
+
+    pub(super) fn ask_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let create =
+            |this: &mut Self, name: String, window: &mut Window, cx: &mut Context<Self>| {
+                this.go(|store, state| store.create(state, &name), window, cx);
+            };
+        self.ask_name("New project", "", "Create", create, window, cx);
+    }
+
+    fn rename_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let rename =
+            |this: &mut Self, name: String, window: &mut Window, cx: &mut Context<Self>| {
+                let space = this.space_mut();
+                if space.is_new {
+                    space.name = name.clone();
+                }
+                this.run(
+                    None,
+                    false,
+                    move |opened| space::rename_project(opened, &name).map(|()| None),
+                    window,
+                    cx,
+                );
+            };
+        let name = self.space().name.clone();
+        self.ask_name("Rename project", &name, "Rename", rename, window, cx);
+    }
+
+    /// Takes the project out of the list. Its files stay where they are.
+    pub(super) fn close_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let close = |_: &Store, state: &mut State| {
+            state.spaces[state.active].is_closed = true;
+            Ok(())
+        };
+        self.go(close, window, cx);
+    }
+
+    fn ask_trash(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let title = format!("Move “{}” to the Trash?", self.space().name);
+        let main = cx.entity().downgrade();
+        window.open_dialog(cx, move |dialog, _, _| {
+            let main = main.clone();
+            dialog
+                .title(title.clone())
+                .w(px(420.))
+                .child("Its collections, environments and unsaved requests go with it.")
+                .footer(buttons("Move to Trash"))
+                .on_ok(move |_, window, cx| {
+                    main.update(cx, |main, cx| main.trash_project(window, cx))
+                        .is_ok()
+                })
+        });
+    }
+
+    pub(super) fn trash_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let remove = |_: &Store, state: &mut State| {
+            let space = state.spaces.remove(state.active);
+            let folders = space.folders().into_iter();
+            folders.filter(|folder| folder.exists()).try_for_each(trash)
+        };
+        self.go(remove, window, cx);
+    }
+
+    pub(super) fn move_collection(
+        &mut self,
+        id: String,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.is_free(cx) {
+            let other = self.state.spaces[index].clone();
+            let work =
+                move |opened: &Opened| space::move_collection(opened, &id, &other).map(|()| None);
+            self.run(None, false, work, window, cx);
         }
     }
 
-    pub(super) fn ask_workspace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let create =
-            |this: &mut Self, name: String, window: &mut Window, cx: &mut Context<Self>| {
-                if this.is_free(cx) {
-                    this.save_now();
-                    match this.store.create(&mut this.state, &name) {
-                        Ok(()) => this.enter(window, cx),
-                        Err(problem) => this.problem = Some(problem.into()),
-                    }
-                }
-            };
-        self.ask_name("New workspace", "", "Create", create, window, cx);
-    }
-
-    /// The name of the workspace, which opens the others
+    /// The name of the project, which opens the others
     pub(super) fn switcher(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let (main, active) = (cx.entity().downgrade(), self.state.active);
-        let names: Vec<_> = self
-            .state
-            .spaces
-            .iter()
-            .map(|space| space.name.clone())
+        let space = self.space();
+        let (name, folder, is_own) = (
+            space.name.clone(),
+            space.folder.clone(),
+            self.store.has(space),
+        );
+        let spaces = self.state.spaces.iter().enumerate();
+        let names: Vec<_> = spaces
+            .filter(|(_, space)| !space.is_closed)
+            .map(|(index, space)| (index, space.name.clone()))
             .collect();
-        let name = names[active].clone();
-        Button::new("workspace")
+        Button::new("project")
             .ghost()
             .dropdown_caret(true)
-            .accessibility_label(format!("Workspace {name}"))
+            .accessibility_label(format!("Project {name}"))
             .child(div().font_semibold().truncate().child(name))
             .dropdown_menu(move |menu, _, _| {
-                let menu = names.iter().enumerate().fold(menu, |menu, (index, name)| {
+                let item = |label: &str, act: Act| {
                     let main = main.clone();
-                    let item = PopupMenuItem::new(name.clone()).checked(index == active);
-                    menu.item(item.on_click(move |_, window, cx| {
-                        main.update(cx, |main, cx| main.switch_to(index, window, cx))
-                            .ok();
-                    }))
+                    PopupMenuItem::new(label.to_string()).on_click(move |_, window, cx| {
+                        main.update(cx, |main, cx| act(main, window, cx)).ok();
+                    })
+                };
+                let menu = names.iter().fold(menu, |menu, (index, name)| {
+                    let index = *index;
+                    let switch: Act =
+                        Box::new(move |main, window, cx| main.switch_to(index, window, cx));
+                    menu.item(item(name, switch).checked(index == active))
                 });
-                let (create, open) = (main.clone(), main.clone());
+                let reveal = folder.clone();
+                let remove: (_, Act) = if is_own {
+                    ("Move to Trash…", Box::new(Self::ask_trash))
+                } else {
+                    ("Close Project", Box::new(Self::close_project))
+                };
                 menu.separator()
-                    .item(
-                        PopupMenuItem::new("New Workspace…").on_click(move |_, window, cx| {
-                            create
-                                .update(cx, |main, cx| main.ask_workspace(window, cx))
-                                .ok();
+                    .item(item("New Project…", Box::new(Self::ask_project)))
+                    .item(item(
+                        "Open Folder…",
+                        Box::new(|main, window, cx| main.choose_folder(&OpenFolder, window, cx)),
+                    ))
+                    .separator()
+                    .item(item("Rename Project…", Box::new(Self::rename_project)))
+                    .item(item(
+                        "Add Folder to Project…",
+                        Box::new(|main, window, cx| {
+                            main.ask_folders(Self::add_folders, window, cx)
                         }),
-                    )
+                    ))
                     .item(
-                        PopupMenuItem::new("Open Folder…").on_click(move |_, window, cx| {
-                            open.update(cx, |main, cx| main.choose_folder(&OpenFolder, window, cx))
-                                .ok();
-                        }),
+                        PopupMenuItem::new("Show in Finder")
+                            .disabled(!folder.exists())
+                            .on_click(move |_, _, cx| cx.reveal_path(&reveal)),
                     )
+                    .item(item(remove.0, remove.1))
             })
     }
 
@@ -438,6 +568,7 @@ impl Main {
             short(&url)
         };
         let places = opened.places();
+        let can_grow = opened.root(HOME).is_some_and(|home| home.can_grow());
         let place = self
             .target
             .clone()
@@ -456,6 +587,7 @@ impl Main {
             }),
             places,
             place,
+            can_grow,
         });
         let main = cx.entity().downgrade();
         let is_opening = Cell::new(true);
@@ -592,7 +724,8 @@ impl Main {
         id: &str,
         name: &str,
         menu: PopupMenu,
-        cx: &App,
+        window: &mut Window,
+        cx: &mut Context<PopupMenu>,
     ) -> PopupMenu {
         let Some(view) = main.upgrade() else {
             return menu;
@@ -610,6 +743,14 @@ impl Main {
             })
         };
         let is_request = view.methods.contains_key(id);
+        // The projects that a collection can move into
+        let spaces = view.state.spaces.iter().enumerate();
+        let others = spaces.filter(|(index, space)| {
+            *index != view.state.active && !space.is_closed && space.can_grow()
+        });
+        let others: Vec<_> = others
+            .map(|(index, space)| (index, space.name.clone()))
+            .collect();
         let is_collection = id.ends_with(':');
         let is_linked = key != HOME && !is_draft(id);
         let path =
@@ -650,12 +791,30 @@ impl Main {
                     .on_click(move |_, _, cx| cx.reveal_path(&path)),
             );
         }
+        // A project that is nothing but this collection has it without a path
+        let can_move = is_collection && !is_linked && !id.ends_with("|:");
+        if can_move && !others.is_empty() {
+            let (main, id) = (main.clone(), id.to_string());
+            menu = menu.submenu("Move to Project", window, cx, move |menu, _, _| {
+                others.iter().fold(menu, |menu, (index, name)| {
+                    let (main, id, index) = (main.clone(), id.clone(), *index);
+                    menu.item(
+                        PopupMenuItem::new(name.clone()).on_click(move |_, window, cx| {
+                            main.update(cx, |main, cx| {
+                                main.move_collection(id.clone(), index, window, cx)
+                            })
+                            .ok();
+                        }),
+                    )
+                })
+            });
+        }
         if is_collection && is_linked {
             menu = menu.separator().item(item(
-                "Remove from the Sidebar",
+                "Remove from Project",
                 Box::new(move |main, window, cx| main.unlink(&key, window, cx)),
             ));
-        } else if is_request || is_collection {
+        } else if is_request || can_move {
             let id = id.to_string();
             menu = menu.separator().item(item(
                 "Move to Trash",
@@ -664,6 +823,13 @@ impl Main {
         }
         menu
     }
+}
+
+fn first(nodes: &[Node]) -> Option<SharedString> {
+    nodes.iter().find_map(|node| match &node.kind {
+        Kind::Folder(inside) => first(inside),
+        _ => Some(node.id.clone().into()),
+    })
 }
 
 fn buttons(action: &'static str) -> DialogFooter {
@@ -679,6 +845,8 @@ struct SaveForm {
     places: Vec<(String, String)>,
     /// Without one, a new collection is made
     place: Option<String>,
+    /// Whether the project can have another collection
+    can_grow: bool,
 }
 
 impl Render for SaveForm {
@@ -692,6 +860,7 @@ impl Render for SaveForm {
             .find(|(id, _)| Some(id) == current.as_ref())
             .map(|(_, name)| name.clone());
         let places = self.places.clone();
+        let new = self.can_grow.then(|| (None, NEW.to_string()));
         let place = Button::new("place")
             .outline()
             .dropdown_caret(true)
@@ -700,7 +869,7 @@ impl Render for SaveForm {
                 let choices = places
                     .iter()
                     .map(|(id, name)| (Some(id.clone()), name.clone()));
-                choices.chain([(None, NEW.to_string())]).fold(
+                choices.chain(new.clone()).fold(
                     menu.scrollable(true).max_h(px(320.)),
                     |menu, (id, name)| {
                         let form = form.clone();
