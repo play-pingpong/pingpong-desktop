@@ -1,13 +1,14 @@
 //! The tabs of open requests, and the line at the bottom
 
+use gpui_kit::assets::IconName as Icons;
 use gpui_kit::component::button::*;
 use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem};
-use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, h_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::{CloseTab, Main, NewRequest, method_label};
-use crate::project::{is_draft, method_and_url, owner_of, short_path};
+use crate::project::{is_draft, is_run, method_and_url, owner_of, short_path};
 use crate::space;
 
 impl Main {
@@ -17,19 +18,16 @@ impl Main {
             return;
         }
         let loose = self.loose.take();
+        let stays = is_draft(id) || is_run(id);
         let tabs = &mut self.space_mut().tabs;
         let place = tabs
             .iter()
             .position(|tab| loose.as_deref() == Some(tab.as_str()));
         match place {
-            Some(place) if !is_draft(id) => tabs[place] = id.to_string(),
+            Some(place) if !stays => tabs[place] = id.to_string(),
             _ => tabs.push(id.to_string()),
         }
-        self.loose = if is_draft(id) {
-            loose
-        } else {
-            Some(id.clone())
-        };
+        self.loose = if stays { loose } else { Some(id.clone()) };
     }
 
     pub(super) fn keep_tab(&mut self, id: &SharedString) {
@@ -55,6 +53,7 @@ impl Main {
         let kept: Vec<_> = tabs.into_iter().filter(|tab| !is_closed(tab)).collect();
         let next = kept.get(before).or(kept.last()).cloned();
         self.space_mut().tabs = kept;
+        self.drop_runs();
         self.remember();
         if is_closed(&selected) {
             match next {
@@ -86,8 +85,11 @@ impl Main {
             let (method, url) = request.map(method_and_url).unwrap_or_default();
             let name = request.and_then(|request| request.info.name.clone());
             let is_settings = opened.is_some_and(|opened| opened.is_settings(id));
-            let name = if is_settings {
-                super::name_of_node(&self.nodes, owner_of(id)).unwrap_or_default()
+            let owner = || super::name_of_node(&self.nodes, owner_of(id)).unwrap_or_default();
+            let name = if is_run(id) {
+                format!("Run {}", owner())
+            } else if is_settings {
+                owner()
             } else {
                 name.unwrap_or_else(|| short_path(&url))
             };
@@ -126,7 +128,9 @@ impl Main {
                         .small()
                         .min_w_0()
                         .accessibility_label(format!("Tab {name}"))
-                        .child(if is_settings {
+                        .child(if is_run(id) {
+                            Icon::new(Icons::Play).into_any_element()
+                        } else if is_settings {
                             IconName::Settings.into_any_element()
                         } else {
                             method_label(&method, cx).into_any_element()

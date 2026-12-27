@@ -3,8 +3,11 @@ mod environment;
 mod history;
 mod import;
 mod library;
+mod picker;
+mod run;
 mod settings;
 mod start;
+mod suites;
 mod tabs;
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
@@ -27,16 +30,17 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use pingpong_core::{CheckResult, Outcome};
+use pingpong_core::{CheckResult, Outcome, Tokens};
 use serde_json::Value;
 
 use crate::draft::Draft;
 use crate::form::{CONTROL, Form, FormEvent, editor};
 use crate::history::{Past, Sent};
 use crate::project::{
-    Answer, HOME, Kind, Node, Opened, Session, is_draft, method_and_url, owner_of, size,
+    Answer, HOME, Kind, Node, Opened, Session, is_draft, is_run, method_and_url, owner_of, size,
 };
-use crate::space::{State, Store};
+use crate::run::PastRun;
+use crate::space::{self, State, Store};
 use library::Job;
 
 actions!(
@@ -131,6 +135,12 @@ pub struct Main {
     moved: HashMap<SharedString, SharedString>,
     /// Requests to send, and their environments, as soon as everything is saved
     waiting: Vec<(SharedString, Option<String>)>,
+    /// The tabs that run collections, by the id of the collection
+    runs: HashMap<String, run::Screen>,
+    /// How earlier runs went, the newest first
+    past_runs: Vec<PastRun>,
+    /// A run that starts as soon as everything is saved
+    starting: Option<(String, run::Start)>,
     /// Counts the saves. What was read before the last one is out of date.
     version: usize,
     pause: Option<Task<()>>,
@@ -228,6 +238,9 @@ impl Main {
             is_working: false,
             moved: HashMap::new(),
             waiting: Vec::new(),
+            runs: HashMap::new(),
+            past_runs: Vec::new(),
+            starting: None,
             version: 0,
             pause: None,
             nodes: Vec::new(),
@@ -294,7 +307,7 @@ impl Main {
             return;
         }
         let Some((id, draft)) = self.unsaved.pop_first() else {
-            if let Some(job) = self.jobs.pop_front() {
+            if let Some(job) = self.suite_job().or_else(|| self.jobs.pop_front()) {
                 return self.work(job, window, cx);
             }
             for (id, environment) in std::mem::take(&mut self.waiting) {
@@ -303,6 +316,9 @@ impl Main {
                 } else {
                     self.send_now(id, environment, window, cx);
                 }
+            }
+            if let Some((collection, start)) = self.starting.take() {
+                self.start_now(collection, start, window, cx);
             }
             return;
         };
@@ -366,8 +382,12 @@ impl Main {
         if let Some((id, draft)) = self.saving.take() {
             edits.entry(id).or_insert(draft);
         }
-        if self.opened.is_some() && !edits.is_empty() {
+        let suites: Vec<_> = std::iter::from_fn(|| self.take_suite()).collect();
+        if self.opened.is_some() && !(edits.is_empty() && suites.is_empty()) {
             let opened = self.space().open();
+            for (collection, path, form) in suites {
+                space::save_suite(&opened, &collection, Some(&path), &form).ok();
+            }
             for (id, draft) in edits {
                 opened.save(&id, &draft).ok();
             }
@@ -425,6 +445,7 @@ impl Main {
         let mut tabs = std::mem::take(&mut self.space_mut().tabs);
         tabs.retain(|tab| self.is_known(tab));
         self.space_mut().tabs = tabs;
+        self.drop_runs();
         self.fill_tree(window, cx);
         self.show_file(window, cx);
     }
@@ -472,6 +493,9 @@ impl Main {
         let (Some(opened), Some(id)) = (self.opened.clone(), self.selected.clone()) else {
             return cx.notify();
         };
+        if is_run(&id) {
+            return self.show_run(owner_of(&id), window, cx);
+        }
         let text = opened.path(&id).and_then(|_| opened.text(&id).cloned());
         let text = text.unwrap_or_default();
         let saving = self.saving.iter().find(|(saving, _)| *saving == id);
@@ -518,10 +542,13 @@ impl Main {
         cx.notify();
     }
 
-    /// Whether it is a request, or the settings of a collection or folder
+    /// Whether it is a request, the settings of a collection or folder, or the tab that runs a collection
     fn is_known(&self, id: &str) -> bool {
         let opened = self.opened.as_ref();
-        self.methods.contains_key(id) || opened.is_some_and(|opened| opened.is_settings(id))
+        let is_other = |opened: &Arc<Opened>| {
+            opened.is_settings(id) || (is_run(id) && opened.find(owner_of(id)).is_some())
+        };
+        self.methods.contains_key(id) || opened.is_some_and(is_other)
     }
 
     /// Shows a request, and where it is in the sidebar
@@ -571,6 +598,7 @@ impl Main {
         if self.past.is_some() {
             return self.open_past(true, window, cx);
         }
+        self.run_again(window, cx);
         if let Some(id) = self
             .selected
             .clone()
@@ -628,7 +656,9 @@ impl Main {
                     }
                 });
                 let answer = match secrets {
-                    Ok(secrets) => opened.send(&id, environment, &secrets, &session),
+                    Ok(secrets) => {
+                        opened.send(&id, environment, &secrets, &session, &Tokens::default())
+                    }
                     Err(problem) => Answer::without(&id, problem),
                 };
                 // Sending is what matters, so a full disk only means that it isn't in the history
@@ -843,6 +873,7 @@ impl Main {
 
     fn settings_view(&self, id: &SharedString, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let owner = owner_of(id);
+        let run = owner.to_string();
         let name = name_of_node(&self.nodes, owner).unwrap_or_default();
         let note = if owner.ends_with(':') {
             "Every request in this collection gets these. A folder or the request itself can set its own."
@@ -855,10 +886,28 @@ impl Main {
                 v_flex()
                     .p_3()
                     .child(
-                        div()
-                            .text_lg()
-                            .font_semibold()
-                            .child(format!("Settings of {name}")),
+                        h_flex()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_lg()
+                                    .font_semibold()
+                                    .child(format!("Settings of {name}")),
+                            )
+                            .child(
+                                Button::new("run-this")
+                                    .h(CONTROL)
+                                    .outline()
+                                    .icon(Icon::new(Icons::Play))
+                                    .label("Run…")
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        match run.ends_with(':') {
+                                            true => this.open_run(&run, run::SETUP, window, cx),
+                                            false => this.open_run_of_folder(&run, window, cx),
+                                        }
+                                    })),
+                            ),
                     )
                     .child(div().text_color(cx.theme().muted_foreground).child(note)),
             )
@@ -1147,6 +1196,7 @@ impl Render for Main {
                     let content = match (past, self.selected.clone()) {
                         (Some(past), _) => past,
                         (_, Some(id)) if self.is_first => self.start(&id, cx).into_any_element(),
+                        (_, Some(id)) if is_run(&id) => self.run_view(&id, cx),
                         (_, Some(id)) if opened.is_settings(&id) => {
                             self.settings_view(&id, cx).into_any_element()
                         }
@@ -2300,5 +2350,135 @@ mod tests {
             (&*test.project(), test.names()),
             ("Shop", vec!["Shop".to_string()])
         );
+    }
+
+    #[gpui_kit::test]
+    fn runs_a_collection_and_its_suites(cx: &mut TestAppContext) {
+        use crate::run::Outcome::{Failed, NotSent, Passed};
+        let mut test = Editing::new(cx);
+        let collection = format!("{HOME}|:");
+        let check = |value: &str| {
+            format!(
+                "runtime:\n  assertions:\n    - expression: res.status\n      operator: eq\n      value: \"{value}\"\n"
+            )
+        };
+        test.folder.write(
+            "b.yml",
+            &format!(
+                "{}{}",
+                test.original().replace("name: A", "name: B"),
+                check("201")
+            ),
+        );
+        test.act(|main, window, cx| main.read_again(window, cx));
+        let finish = |test: &mut Editing| {
+            for _ in 0..3 {
+                test.cx.executor().advance_clock(Duration::from_millis(200));
+                wait(test.cx);
+            }
+        };
+        let outcomes = |test: &Editing| {
+            test.main.read_with(test.cx, |main, _| {
+                main.past_runs[0]
+                    .items
+                    .iter()
+                    .map(|item| item.outcome)
+                    .collect::<Vec<_>>()
+            })
+        };
+
+        // What was typed a moment ago is saved first
+        test.edit(|draft| draft.method = "PUT".into());
+        test.act(|main, window, cx| main.open_run(&collection, run::SETUP, window, cx));
+        test.press("cmd-enter");
+        finish(&mut test);
+        assert!(test.asked.lock().unwrap()[0].starts_with("PUT /a"));
+        assert_eq!(outcomes(&test), [Passed, Failed]);
+        test.main.read_with(test.cx, |main, _| {
+            // The one that failed is shown, with its response
+            assert_eq!(main.answer().unwrap().result.status, Some(200));
+            assert!(main.shown().unwrap().ends_with(":run#1"));
+        });
+
+        // Only the one that failed is sent again, and it takes the place of what it was
+        test.folder.write(
+            "b.yml",
+            &format!(
+                "{}{}",
+                test.original().replace("name: A", "name: B"),
+                check("200")
+            ),
+        );
+        test.act(|main, window, cx| {
+            main.start_run(&collection, run::Start::Again(vec![1]), window, cx)
+        });
+        finish(&mut test);
+        assert_eq!(
+            (outcomes(&test), test.asked.lock().unwrap().len()),
+            (vec![Passed, Passed], 3)
+        );
+        let runs = test.main.read_with(test.cx, |main, _| {
+            assert_eq!(main.past_runs.len(), 1);
+            main.space().runs()
+        });
+        assert_eq!(fs::read_dir(&runs).unwrap().count(), 1);
+
+        // A suite has its own order, and stops after a failure
+        test.folder.write("b.yml", "info: [");
+        let suite = "# mine\npingpong: \"1.0\"\ninfo:\n  name: Smoke\nsteps:\n  - request: a.yml\n";
+        test.folder.write("suites/smoke.suite.yaml", suite);
+        test.act(|main, window, cx| main.read_again(window, cx));
+        test.act(|main, window, cx| {
+            main.open_suites(&collection, window, cx);
+            main.change_suite(
+                &collection,
+                |form| form.steps.insert(0, "b.yml".into()),
+                window,
+                cx,
+            );
+        });
+        test.pause();
+        let saved = test.file("suites/smoke.suite.yaml");
+        assert!(
+            saved.starts_with("# mine\n") && saved.contains("- request: b.yml\n"),
+            "{saved}"
+        );
+        test.act(|main, window, cx| {
+            main.set_up(
+                &collection,
+                |setup| setup.suite = "suites/smoke.suite.yaml".into(),
+                cx,
+            );
+            main.start_run(&collection, run::Start::New, window, cx);
+        });
+        finish(&mut test);
+        assert_eq!(
+            (outcomes(&test), test.asked.lock().unwrap().len()),
+            (vec![Failed, NotSent], 3)
+        );
+
+        // A data file gives each round its values
+        test.folder.write("rows.csv", "n\n1\n2\n3\n");
+        let rows = test.folder.0.join("rows.csv");
+        test.act(|main, window, cx| main.use_data(collection.clone(), rows, window, cx));
+        test.folder.write("b.yml", &test.original());
+        test.act(|main, window, cx| {
+            main.set_up(&collection, |setup| setup.suite.clear(), cx);
+            main.start_run(&collection, run::Start::New, window, cx);
+        });
+        finish(&mut test);
+        assert_eq!(
+            (outcomes(&test), test.asked.lock().unwrap().len()),
+            (vec![Passed, Passed], 9)
+        );
+
+        // Closing its tab lets go of the run, and the next start still knows how earlier ones went
+        test.act(|main, window, cx| {
+            main.close_tabs(|_| true, window, cx);
+            assert!(main.runs.is_empty() && main.answers.keys().all(|key| !key.contains('#')));
+            main.read_history(window, cx);
+        });
+        test.main
+            .read_with(test.cx, |main, _| assert_eq!(main.past_runs.len(), 3));
     }
 }

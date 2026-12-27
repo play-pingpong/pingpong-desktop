@@ -6,6 +6,8 @@ mod history;
 mod import;
 mod json;
 mod project;
+mod rows;
+mod run;
 mod space;
 mod vault;
 mod window;
@@ -41,7 +43,10 @@ actions!(
 
 gpui_kit::assets::icon_assets!(
     MoreIcons,
-    [Clock, Funnel, Layers, Lock, LockOpen, Save, Send, Upload]
+    [
+        ArrowDown, ArrowUp, Clock, Funnel, Layers, Lock, LockOpen, Pause, Play, RotateCw, Save,
+        Send, Square, Upload, X
+    ]
 );
 
 /// The icons of the components, and those that only this app needs

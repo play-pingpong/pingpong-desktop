@@ -1,17 +1,18 @@
 //! Where everything is on the disk: the projects, and their requests that aren't saved yet. A project is a folder with
 //! collections and environments. The files call it a workspace, as other tools do, and people never see that word.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use pingpong_core::{Result, change_file, write_file};
+use pingpong_core::{OnFailure, Result, Suite, change_file, write_file};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::draft::{Draft, Entry};
 use crate::project::{DRAFTS, HOME, Opened, Root, is_draft, join, name_of, settings_of};
+use crate::run::Setup;
 
 /// What the app remembers until the next start
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -71,6 +72,8 @@ pub struct Space {
     /// The open requests
     pub tabs: Vec<String>,
     pub environment: Option<String>,
+    /// How each collection runs, by its id
+    pub setups: BTreeMap<String, Setup>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -247,15 +250,25 @@ impl Store {
 
 impl Space {
     /// What is unsaved and its history go to the Trash with a project of the app
-    pub fn folders(&self) -> [PathBuf; 3] {
-        [self.folder.clone(), self.drafts.clone(), self.history()]
+    pub fn folders(&self) -> [PathBuf; 4] {
+        let (history, runs) = (self.history(), self.runs());
+        [self.folder.clone(), self.drafts.clone(), history, runs]
+    }
+
+    /// How earlier runs went
+    pub fn runs(&self) -> PathBuf {
+        self.beside("runs")
     }
 
     /// Beside its unsaved requests, and never in the project
     pub fn history(&self) -> PathBuf {
+        self.beside("history")
+    }
+
+    fn beside(&self, what: &str) -> PathBuf {
         let app = self.drafts.parent().and_then(Path::parent);
         let app = app.unwrap_or(&self.drafts);
-        app.join("history").join(name_of(&self.drafts))
+        app.join(what).join(name_of(&self.drafts))
     }
 
     /// Whether another collection can be in it. One that is nothing but a collection has no place for it.
@@ -557,6 +570,77 @@ pub fn move_collection(opened: &Opened, id: &str, other: &Space) -> Result<()> {
         return Err(problem);
     }
     unlist(root, &collection.path)
+}
+
+/// What can be changed in a suite
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SuiteForm {
+    pub name: String,
+    pub description: String,
+    /// Nothing for the one in use
+    pub environment: String,
+    pub goes_on: bool,
+    /// The paths of its requests in the collection
+    pub steps: Vec<String>,
+}
+
+impl SuiteForm {
+    pub fn read(suite: &Suite) -> Self {
+        let steps = suite.steps.iter().map(|step| step.request.clone());
+        SuiteForm {
+            name: suite.info.name.clone(),
+            description: suite.info.description.clone().unwrap_or_default(),
+            environment: suite.environment.clone().unwrap_or_default(),
+            goes_on: suite.on_failure == OnFailure::Continue,
+            steps: steps.collect(),
+        }
+    }
+
+    fn write(&self, file: &mut Map<String, Value>) {
+        let put = |file: &mut Map<String, Value>, key: &str, text: &str| {
+            if text.is_empty() {
+                file.shift_remove(key);
+            } else {
+                file.insert(key.into(), text.into());
+            }
+        };
+        let info = file.entry("info").or_insert(json!({}));
+        if let Some(info) = info.as_object_mut() {
+            put(info, "name", &self.name);
+            put(info, "description", &self.description);
+        }
+        put(file, "environment", &self.environment);
+        if self.goes_on {
+            file.insert("onFailure".into(), "continue".into());
+        } else if file.contains_key("onFailure") {
+            file.insert("onFailure".into(), "stop".into());
+        }
+        let steps = self.steps.iter().map(|path| json!({ "request": path }));
+        file.insert("steps".into(), steps.collect());
+    }
+}
+
+/// The path that a new suite gets
+pub fn new_suite(opened: &Opened, id: &str, name: &str) -> Result<String> {
+    let (root, collection, _) = opened.find(id).ok_or("It is not there any more")?;
+    let folder = root.folder.join(&collection.path).join("suites");
+    let path = free(&folder, &slug(name), ".suite.yaml");
+    Ok(format!("suites/{}", name_of(&path)))
+}
+
+/// Changes a suite of a collection, or adds one when there is no path
+pub fn save_suite(opened: &Opened, id: &str, path: Option<&str>, form: &SuiteForm) -> Result<()> {
+    let (root, collection, _) = opened.find(id).ok_or("It is not there any more")?;
+    let Some(path) = path else {
+        let path = join(&collection.path, &new_suite(opened, id, &form.name)?);
+        let text = change_file("pingpong: \"1.0\"\n", |file| form.write(file))?;
+        return create(&root.folder.join(path), &text);
+    };
+    let path = join(&collection.path, path);
+    let before = root.files.get(&path);
+    let before = before.ok_or("The suite is not there any more")?;
+    let text = change_file(before, |file| form.write(file))?;
+    written(write_file(&root.folder, &path, before, &text), &path)
 }
 
 impl Environment {

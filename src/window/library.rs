@@ -11,6 +11,7 @@ use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme as _, IconName, StyledExt as _, WindowExt as _, v_flex};
 use gpui_kit::*;
 
+use super::run::SETUP;
 use super::{ImportFile, Main, NewRequest, OpenFolder, SaveRequest};
 use crate::draft::Body;
 use crate::form::CONTROL;
@@ -76,6 +77,8 @@ impl Main {
         self.jobs.clear();
         self.moved.clear();
         self.closed.clear();
+        self.runs.clear();
+        self.starting = None;
         self.nodes.clear();
         self.past = None;
         self.loose = None;
@@ -116,7 +119,7 @@ impl Main {
     }
 
     /// Edits that are stuck belong to files of this project
-    fn is_free(&mut self, cx: &mut Context<Self>) -> bool {
+    pub(super) fn is_free(&mut self, cx: &mut Context<Self>) -> bool {
         if !self.stuck.is_empty() {
             self.problem = Some("Save or discard your changes first.".into());
             cx.notify();
@@ -928,6 +931,20 @@ impl Main {
                 }),
             ));
             if is_found {
+                let (run, suites) = (id.to_string(), id.to_string());
+                menu = menu.item(item(
+                    "Run…",
+                    Box::new(move |main, window, cx| match run.ends_with(':') {
+                        true => main.open_run(&run, SETUP, window, cx),
+                        false => main.open_run_of_folder(&run, window, cx),
+                    }),
+                ));
+                if is_collection {
+                    menu = menu.item(item(
+                        "Suites",
+                        Box::new(move |main, window, cx| main.open_suites(&suites, window, cx)),
+                    ));
+                }
                 let place = id.to_string();
                 let (settings, name) = (id.to_string(), name.to_string());
                 menu = menu

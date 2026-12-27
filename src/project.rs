@@ -68,7 +68,7 @@ pub enum Kind {
 }
 
 /// A collection, and the environment
-type Place = (String, Option<String>);
+pub type Place = (String, Option<String>);
 type Saved = HashMap<Place, Map<String, Value>>;
 
 /// Lives as long as the project is open, and only in memory
@@ -190,7 +190,19 @@ pub fn owner_of(settings: &str) -> &str {
     settings
         .strip_suffix("opencollection.yml")
         .or(settings.strip_suffix("/folder.yml"))
+        .or(settings.strip_suffix(RUN).filter(|_| is_run(settings)))
         .unwrap_or(settings)
+}
+
+/// The tab that runs a collection, after the id of that collection
+const RUN: &str = ":run";
+
+pub fn run_of(collection: &str) -> String {
+    format!("{collection}{RUN}")
+}
+
+pub fn is_run(id: &str) -> bool {
+    id.strip_suffix(RUN).is_some_and(|id| id.ends_with(':'))
 }
 
 /// Whether an id belongs to a request that isn't saved in a collection yet
@@ -448,6 +460,7 @@ impl Opened {
         environment: Option<String>,
         secrets: &Secrets,
         session: &Session,
+        tokens: &Tokens,
     ) -> Answer {
         let last = RefCell::new(None);
         let ran = self
@@ -468,7 +481,7 @@ impl Opened {
                     },
                     read_file: &|file| read_file(&root.folder.join(&collection.path), file),
                     row: saved.as_ref(),
-                    tokens: &Tokens::default(),
+                    tokens,
                 };
                 let result = Run::new(&collection.project, options)?.request(&path);
                 Ok((collection, path, place, result))
@@ -600,6 +613,11 @@ fn copy(incoming: &Incoming) -> Incoming {
 
 impl Session {
     pub fn new() -> Result<Self> {
+        Session::with(Place::default(), Map::new())
+    }
+
+    /// One that knows some values already
+    pub fn with(place: Place, values: Map<String, Value>) -> Result<Self> {
         let client = Client::new(
             USER_AGENT,
             None,
@@ -609,7 +627,7 @@ impl Session {
         )?;
         Ok(Session {
             client,
-            saved: Mutex::default(),
+            saved: Mutex::new(Saved::from([(place, values)])),
         })
     }
 
@@ -619,10 +637,6 @@ impl Session {
 
     /// Keeps the values that the request took from its answer, for the requests after it
     fn save(&self, place: Place, request: &Request, result: &StepResult, incoming: &Incoming) {
-        let names = result.extracted.as_deref().unwrap_or_default();
-        if names.is_empty() {
-            return;
-        }
         let Incoming {
             status,
             status_text,
@@ -640,9 +654,11 @@ impl Session {
             .flatten()
             .filter(|action| !action.disabled)
         {
-            if let Ok(Found::Value(value)) = read(&action.selector.expression, &response) {
-                values.insert(action.variable.name.clone(), value.into_owned());
-            }
+            // The engine stops at the first that is missing too
+            let Ok(Found::Value(value)) = read(&action.selector.expression, &response) else {
+                break;
+            };
+            values.insert(action.variable.name.clone(), value.into_owned());
         }
     }
 }
@@ -922,7 +938,14 @@ pub mod tests {
         ]);
         let (opened, session) = (open(&folder.0), Session::new().unwrap());
         let send = |id: &str, environment: &str| {
-            opened.send(id, Some(environment.into()), &Secrets::new(), &session)
+            let environment = Some(environment.into());
+            opened.send(
+                id,
+                environment,
+                &Secrets::new(),
+                &session,
+                &Tokens::default(),
+            )
         };
         assert_eq!(send("p|:login.yml", "dev").result.error, None);
         assert_eq!(send("p|:me.yml", "dev").result.error, None);
@@ -941,8 +964,13 @@ pub mod tests {
             "info:\n  name: A\n  type: http\nhttp:\n  method: GET\n  url: {address}/a\n  auth:\n    type: oauth2\n    flow: client_credentials\n    accessTokenUrl: {address}/token\n    credentials:\n      clientId: me\n      clientSecret: secret\n"
         );
         let folder = TestFolder::new(&[COLLECTION, ("a.yml", &request)]);
-        let answer =
-            open(&folder.0).send("p|:a.yml", None, &Secrets::new(), &Session::new().unwrap());
+        let answer = open(&folder.0).send(
+            "p|:a.yml",
+            None,
+            &Secrets::new(),
+            &Session::new().unwrap(),
+            &Tokens::default(),
+        );
         let asked = asked.lock().unwrap();
         assert!(
             asked.len() == 1 && asked[0].starts_with("POST /token"),
