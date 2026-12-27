@@ -4,6 +4,7 @@ mod history;
 mod import;
 mod library;
 mod picker;
+mod response;
 mod run;
 mod settings;
 mod start;
@@ -11,10 +12,10 @@ mod suites;
 mod tabs;
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
-use std::fs;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use gpui_kit::assets::IconName as Icons;
@@ -30,18 +31,18 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use pingpong_core::{CheckResult, Outcome, Tokens};
-use serde_json::Value;
+use pingpong_core::{Outcome, Tokens};
 
 use crate::draft::Draft;
 use crate::form::{CONTROL, Form, FormEvent, editor};
 use crate::history::{Past, Sent};
 use crate::project::{
-    Answer, HOME, Kind, Node, Opened, Session, is_draft, is_run, method_and_url, owner_of, size,
+    Answer, HOME, Kind, Node, Opened, Session, is_draft, is_run, method_and_url, owner_of,
 };
 use crate::run::PastRun;
 use crate::space::{self, State, Store};
 use library::Job;
+use response::Sending;
 
 actions!(
     pingpong,
@@ -52,6 +53,7 @@ actions!(
         SaveRequest,
         Send,
         SaveAnswer,
+        CancelSend,
         SearchAll,
         Preferences,
         CloseTab,
@@ -73,8 +75,6 @@ pub enum Results {
     Successful,
     Failed,
 }
-
-const TABS: [&str; 3] = ["Body", "Headers", "Checks"];
 
 /// How long after the last key the file is saved
 const PAUSE: Duration = Duration::from_millis(400);
@@ -105,7 +105,7 @@ pub struct Main {
     selected: Option<SharedString>,
     /// shortcut: the last answer of every request stays in memory, limit them when people send many large ones
     answers: HashMap<SharedString, Answer>,
-    sending: HashSet<SharedString>,
+    sending: HashMap<SharedString, Sending>,
     tab: usize,
     list: List,
     /// Narrows the list down
@@ -117,6 +117,15 @@ pub struct Main {
     past_file: Entity<EditorState>,
     /// The tab that the next request from the list takes over
     loose: Option<SharedString>,
+    /// Shows only a part of the response
+    path: Entity<InputState>,
+    is_filtering: bool,
+    path_problem: Option<&'static str>,
+    /// Whether long lines of a response go on in the next one
+    wraps: bool,
+    /// The response, if it is an image
+    image: Option<Arc<Image>>,
+    picked: Option<response::Picked>,
     /// Whether a response is shown as it arrived
     is_raw: bool,
     /// What the history shows: everything, or only what went well or wrong
@@ -163,7 +172,13 @@ impl Main {
         let tree = cx.new(|cx| TreeState::new(cx));
         let form = cx.new(|cx| Form::new(window, cx));
         let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Search collections"));
+        let path = cx.new(|cx| InputState::new(window, cx).placeholder("$.items[0].sku"));
         let subscriptions = vec![
+            cx.subscribe_in(&path, window, |this, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.show_answer(window, cx);
+                }
+            }),
             cx.subscribe_in(
                 &filter,
                 window,
@@ -220,13 +235,19 @@ impl Main {
             closed: HashSet::new(),
             selected: None,
             answers: HashMap::new(),
-            sending: HashSet::new(),
+            sending: HashMap::new(),
             tab: 0,
             list: List::Collections,
             filter,
             history: Vec::new(),
             past: None,
             loose: None,
+            path,
+            is_filtering: false,
+            path_problem: None,
+            wraps: false,
+            image: None,
+            picked: None,
             is_raw: false,
             results: Results::All,
             past_file: cx.new(|cx| EditorState::new(window, cx).language("yaml")),
@@ -525,24 +546,6 @@ impl Main {
         cx.notify();
     }
 
-    fn show_answer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let answer = self.answer();
-        let (text, is_json) = answer
-            .map(|answer| {
-                let is_json = answer.shown.is_json;
-                if is_json && self.is_raw {
-                    return (answer.received(), true);
-                }
-                (answer.shown.text.clone(), is_json)
-            })
-            .unwrap_or_default();
-        self.body.update(cx, |body, cx| {
-            body.set_highlighter(if is_json { "json" } else { "text" }, cx);
-            body.set_value(text, window, cx);
-        });
-        cx.notify();
-    }
-
     /// Whether it is a request, the settings of a collection or folder, or the tab that runs a collection
     fn is_known(&self, id: &str) -> bool {
         let opened = self.opened.as_ref();
@@ -582,6 +585,7 @@ impl Main {
         }
         self.space_mut().selected = Some(id.to_string());
         self.selected = Some(id);
+        self.is_filtering = false;
         self.remember();
         self.save(window, cx);
         self.show_file(window, cx);
@@ -616,9 +620,11 @@ impl Main {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.stuck.contains_key(&id) || !self.sending.insert(id.clone()) {
+        if self.stuck.contains_key(&id) || self.sending.contains_key(&id) {
             return;
         }
+        self.is_first = false;
+        self.start_sending(id.clone(), cx);
         self.keep_tab(&id);
         self.waiting.push((id, environment));
         // Sends it when there is nothing to save, or as soon as it is saved
@@ -639,8 +645,12 @@ impl Main {
         let (space, version) = (self.space().clone(), self.version);
         let secrets = self.secrets(&id, environment.as_deref(), cx);
         let history = self.state.settings.saves_history.then(|| space.history());
+        let Some(stop) = self.sending.get(&id).map(|it| it.stop.clone()) else {
+            return;
+        };
         let answer = {
             let (id, session) = (id.clone(), session.clone());
+            let stop = stop.clone();
             cx.background_executor().spawn(async move {
                 let secrets = secrets.await;
                 // What is sent is what is in the file now
@@ -657,9 +667,14 @@ impl Main {
                     }
                 });
                 let answer = match secrets {
-                    Ok(secrets) => {
-                        opened.send(&id, environment, &secrets, &session, &Tokens::default())
-                    }
+                    Ok(secrets) => opened.send(
+                        &id,
+                        environment,
+                        &secrets,
+                        &session,
+                        &Tokens::default(),
+                        &stop,
+                    ),
                     Err(problem) => Answer::without(&id, problem),
                 };
                 // Sending is what matters, so a full disk only means that it isn't in the history
@@ -673,7 +688,7 @@ impl Main {
         cx.spawn_in(window, async move |this, cx| {
             let (opened, answer, past) = answer.await;
             this.update_in(cx, |this, window, cx| {
-                if !this.is_open(&session) {
+                if !this.is_open(&session) || stop.load(Ordering::Relaxed) {
                     return;
                 }
                 // It can have been saved somewhere else in the meantime
@@ -708,34 +723,6 @@ impl Main {
 
     fn answer(&self) -> Option<&Answer> {
         self.answers.get(&self.shown()?)
-    }
-
-    fn save_answer(&mut self, _: &SaveAnswer, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(incoming) = self.answer().and_then(|answer| answer.incoming.as_ref()) else {
-            return;
-        };
-        let body = incoming.body.clone();
-        let is_json = self.answer().is_some_and(|answer| answer.shown.is_json);
-        let downloads = std::env::home_dir().unwrap_or_default().join("Downloads");
-        let chosen = cx.prompt_for_new_path(
-            &downloads,
-            Some(if is_json { "response.json" } else { "response" }),
-        );
-        cx.spawn_in(window, async move |this, cx| {
-            if let Ok(Ok(Some(path))) = chosen.await {
-                let saved = cx.background_executor().spawn(async move {
-                    fs::write(&path, body).map_err(|error| format!("{}: {error}", path.display()))
-                });
-                if let Err(problem) = saved.await {
-                    this.update(cx, |this, cx| {
-                        this.problem = Some(problem.into());
-                        cx.notify();
-                    })
-                    .ok();
-                }
-            }
-        })
-        .detach();
     }
 
     fn sidebar(&self, opened: &Opened, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -949,7 +936,7 @@ impl Main {
                     .label("Send")
                     .tooltip_with_action("Send", &Send, None)
                     .disabled(!is_readable || self.stuck.contains_key(id))
-                    .loading(self.sending.contains(id))
+                    .loading(self.sending.contains_key(id))
                     .on_click(cx.listener(|this, _, window, cx| this.send(&Send, window, cx))),
             )
             .child(
@@ -1028,129 +1015,6 @@ impl Main {
         };
         self.stuck.iter().enumerate().map(ask).collect()
     }
-
-    fn response(&self, id: &SharedString, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let is_sending = self.sending.contains(id);
-        let Some(answer) = self.answers.get(id) else {
-            let text = if is_sending {
-                "Sending…"
-            } else if matches!(self.methods.get(id), Some(Some(_))) {
-                "Send the request with ⌘↩ to see what comes back."
-            } else {
-                "This file can't be sent until its problem is fixed."
-            };
-            return v_flex()
-                .size_full()
-                .child(heading("Response".into(), cx))
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .items_center()
-                        .justify_center()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(text),
-                );
-        };
-        let result = &answer.result;
-        let checks = result.assertions.as_deref().unwrap_or_default();
-        let failed = checks.iter().filter(|check| !check.passed).count();
-        let facts = answer.incoming.as_ref().map(|incoming| {
-            let status = format!("{} {}", incoming.status, incoming.status_text);
-            let tag = history::status_tag(incoming.status);
-            h_flex()
-                .gap_3()
-                .text_color(cx.theme().muted_foreground)
-                .child(tag.child(status.trim().to_string()))
-                .children(result.response_time.map(|time| format!("{time} ms")))
-                .child(size(incoming.body.len()))
-        });
-        let content = match self.tab {
-            1 => headers(answer, cx).into_any_element(),
-            2 if self.past.is_some() => div()
-                .px_3()
-                .py_2()
-                .text_color(cx.theme().muted_foreground)
-                .child("The history doesn't keep checks. Send the request again to see them.")
-                .into_any_element(),
-            2 => list_of_checks(checks, cx).into_any_element(),
-            _ => v_flex()
-                .size_full()
-                .children(answer.shown.note.clone().map(|note| message(note, cx)))
-                .when(!answer.shown.text.is_empty(), |body| {
-                    let text = editor(&self.body, "Response body").readonly(true);
-                    body.child(div().flex_1().min_h_0().child(text))
-                })
-                .into_any_element(),
-        };
-        let counts = [
-            0,
-            answer
-                .incoming
-                .as_ref()
-                .map_or(0, |incoming| incoming.headers.len()),
-            checks.len(),
-        ];
-        let tabs = TABS.iter().zip(counts).map(|(name, count)| {
-            if count > 0 {
-                format!("{name} {count}")
-            } else {
-                name.to_string()
-            }
-        });
-        v_flex()
-            .size_full()
-            .child(
-                h_flex()
-                    .h(px(36.))
-                    .flex_none()
-                    .px_3()
-                    .gap_3()
-                    .border_b_1()
-                    .border_color(cx.theme().border)
-                    .child(div().flex_1().font_semibold().child(if is_sending {
-                        "Sending…"
-                    } else {
-                        "Response"
-                    }))
-                    .children(facts),
-            )
-            .children(result.error.clone().map(|problem| message(problem, cx)))
-            .when(failed > 0, |view| {
-                view.child(message(
-                    format!("{failed} of {} checks failed", checks.len()),
-                    cx,
-                ))
-            })
-            .when(answer.incoming.is_some(), |view| {
-                view.child(
-                    h_flex()
-                        .px_3()
-                        .py_1()
-                        .child(
-                            TabBar::new("parts")
-                                .underline()
-                                .small()
-                                .flex_1()
-                                .selected_index(self.tab)
-                                .on_click(cx.listener(|this, index: &usize, _, cx| {
-                                    this.tab = *index;
-                                    cx.notify();
-                                }))
-                                .children(tabs),
-                        )
-                        .child(
-                            Button::new("save-response")
-                                .ghost()
-                                .small()
-                                .label("Save As…")
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.save_answer(&SaveAnswer, window, cx)
-                                })),
-                        ),
-                )
-                .child(div().flex_1().min_h_0().child(content))
-            })
-    }
 }
 
 impl Focusable for Main {
@@ -1174,6 +1038,7 @@ impl Render for Main {
             }))
             .on_action(cx.listener(Self::send))
             .on_action(cx.listener(Self::save_answer))
+            .on_action(cx.listener(Self::cancel_send))
             .on_action(cx.listener(Self::search))
             .on_action(cx.listener(Self::settings))
             .on_action(cx.listener(Self::ask_import))
@@ -1324,96 +1189,10 @@ fn method_label(method: &str, cx: &App) -> impl IntoElement + use<> {
         })
 }
 
-fn headers(answer: &Answer, cx: &App) -> impl IntoElement + use<> {
-    let headers = answer
-        .incoming
-        .iter()
-        .flat_map(|incoming| &incoming.headers)
-        .map(|(name, value)| {
-            h_flex()
-                .items_start()
-                .gap_3()
-                .py_1()
-                .border_b_1()
-                .border_color(cx.theme().border)
-                .child(
-                    div()
-                        .w(px(200.))
-                        .flex_none()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(name.clone()),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .font_family(cx.theme().mono_font_family.clone())
-                        .child(value.clone()),
-                )
-        });
-    v_flex()
-        .id("headers")
-        .size_full()
-        .overflow_y_scroll()
-        .px_3()
-        .children(headers.collect::<Vec<_>>())
-}
-
-fn list_of_checks(checks: &[CheckResult], cx: &App) -> impl IntoElement + use<> {
-    let text = |value: &Value| {
-        value
-            .as_str()
-            .map_or_else(|| value.to_string(), String::from)
-    };
-    let rows = checks.iter().map(|check| {
-        let (icon, color) = if check.passed {
-            (IconName::CircleCheck, cx.theme().success_foreground)
-        } else {
-            (IconName::CircleX, cx.theme().danger_foreground)
-        };
-        let wanted = check.value.as_ref().map(text).unwrap_or_default();
-        h_flex()
-            .items_start()
-            .gap_2()
-            .py_1()
-            .child(div().pt(px(2.)).text_color(color).child(icon))
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .font_family(cx.theme().mono_font_family.clone())
-                            .child(format!(
-                                "{} {} {wanted}",
-                                check.expression,
-                                crate::checks::words(&check.operator)
-                            )),
-                    )
-                    .children(check.found.as_ref().map(|found| {
-                        div()
-                            .text_color(cx.theme().muted_foreground)
-                            .truncate()
-                            .child(format!("It was {}", text(found)))
-                    })),
-            )
-    });
-    v_flex()
-        .id("checks")
-        .size_full()
-        .overflow_y_scroll()
-        .px_3()
-        .when(checks.is_empty(), |list| {
-            list.py_2()
-                .text_color(cx.theme().muted_foreground)
-                .child("This request has no checks.")
-        })
-        .children(rows.collect::<Vec<_>>())
-}
-
 #[cfg(test)]
 mod tests {
     // GPUI's macro of the same name would otherwise use itself without end
+    use std::fs;
     use std::prelude::v1::test;
 
     use gpui_kit::component::WindowExt as _;
@@ -2520,5 +2299,68 @@ mod tests {
         );
         test.main
             .read_with(test.cx, |main, _| assert!(main.store.has(main.space())));
+    }
+
+    #[gpui_kit::test]
+    fn uses_what_came_back(cx: &mut TestAppContext) {
+        let mut test = Editing::new(cx);
+        let a = id("a.yml");
+        // Cancelled before it was sent, it never is
+        test.act(|main, window, cx| {
+            main.start_sending(a.clone(), cx);
+            main.waiting.push((a.clone(), None));
+            main.cancel_send(&CancelSend, window, cx);
+            main.save(window, cx);
+        });
+        assert!(test.asked.lock().unwrap().is_empty());
+        test.main
+            .read_with(test.cx, |main, _| assert!(main.sending.is_empty()));
+
+        test.press("cmd-enter");
+        let answer = r#"{"users":[{"id":7}]}"#;
+        test.act(|main, window, cx| {
+            let answer_ = main.answers.get_mut(&a).unwrap();
+            answer_.incoming.as_mut().unwrap().body = answer.into();
+            let place = answer_.place.clone();
+            let result = std::mem::replace(answer_, Answer::without("", String::new()));
+            *answer_ = Answer::with(result.result, result.incoming.unwrap());
+            answer_.place = place;
+            main.is_filtering = true;
+            main.path
+                .update(cx, |path, cx| path.set_value("users[*].id", window, cx));
+            main.show_answer(window, cx);
+            assert_eq!(*main.body.read(cx).value(), *"[\n  7\n]");
+            main.path
+                .update(cx, |path, cx| path.set_value("nope", window, cx));
+            main.show_answer(window, cx);
+            assert!(main.path_problem.is_some());
+            let (steps, _) = crate::json::value_at(answer, 16).unwrap();
+            main.save_value(&steps, "res.body.users[0].id", 7.into(), window, cx);
+            main.form.update(cx, |form, cx| {
+                form.check_value("res.body.users[0].id", &7.into(), window, cx)
+            });
+        });
+        test.pause();
+        let saved = test.file("a.yml");
+        assert!(
+            saved.contains("name: user_id") && saved.contains("operator: eq"),
+            "{saved}"
+        );
+        // The keyboard still works after the menu of a value is gone
+        let place = point(px(700.), px(300.));
+        test.act(|main, window, cx| main.pick_value(Vec::new(), "7".into(), place, window, cx));
+        test.press("escape");
+        assert!(
+            test.main
+                .read_with(test.cx, |main, _| main.picked.is_none())
+        );
+        let count = test.asked.lock().unwrap().len();
+        test.press("cmd-enter");
+        assert_eq!(test.asked.lock().unwrap().len(), count + 1);
+        // The next request has the value already
+        test.act(|main, _, _| {
+            let place = main.answers[&a].place.clone().unwrap();
+            assert_eq!(main.session.as_ref().unwrap().values(&place)["user_id"], 7);
+        });
     }
 }

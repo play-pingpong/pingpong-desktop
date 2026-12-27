@@ -1,6 +1,7 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use pingpong_core::{
@@ -18,7 +19,7 @@ use crate::vault::Secrets;
 const USER_AGENT: &str = concat!("pingpong-desktop/", env!("CARGO_PKG_VERSION"));
 
 /// More than this isn't shown, because an editor needs many times the memory of its text
-const MOST_SHOWN: usize = 5_000_000;
+pub const MOST_SHOWN: usize = 5_000_000;
 
 /// Requests that aren't saved in a collection yet. They are files too, in a folder of the app, so everything works
 /// the same with them.
@@ -84,6 +85,8 @@ pub struct Answer {
     /// None when no answer came
     pub incoming: Option<Incoming>,
     pub shown: Shown,
+    /// Where the values that are saved from it belong
+    pub place: Option<Place>,
 }
 
 /// The body, ready to read
@@ -465,6 +468,7 @@ impl Opened {
         secrets: &Secrets,
         session: &Session,
         tokens: &Tokens,
+        is_cancelled: &AtomicBool,
     ) -> Answer {
         let last = RefCell::new(None);
         let ran = self
@@ -478,8 +482,15 @@ impl Opened {
                     workspace: Some(self.shared(root)),
                     secret: &|name| secrets.get(name).cloned(),
                     send: &|outgoing| {
+                        let check = || match is_cancelled.load(Ordering::Relaxed) {
+                            true => Err("It was cancelled".to_string()),
+                            false => Ok(()),
+                        };
                         last.take();
+                        // One can need a token first, and nobody wants the answer that comes too late
+                        check()?;
                         let incoming = session.client.send(outgoing)?;
+                        check()?;
                         last.replace(Some((asks_for_token(outgoing), copy(&incoming))));
                         Ok(incoming)
                     },
@@ -501,13 +512,14 @@ impl Opened {
             .map(|(_, it)| it);
         if let (Some(incoming), Some(request)) = (&incoming, collection.project.requests.get(&path))
         {
-            session.save(place, request, &result, incoming);
+            session.save(place.clone(), request, &result, incoming);
         }
         let shown = incoming.as_ref().map(show).unwrap_or_default();
         Answer {
             result,
             incoming,
             shown,
+            place: Some(place),
         }
     }
 }
@@ -639,6 +651,16 @@ impl Session {
         self.saved.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    #[cfg(test)]
+    pub fn values(&self, place: &Place) -> Map<String, Value> {
+        self.saved().get(place).cloned().unwrap_or_default()
+    }
+
+    /// Keeps one value for the requests that are sent after this
+    pub fn keep(&self, place: Place, name: String, value: Value) {
+        self.saved().entry(place).or_default().insert(name, value);
+    }
+
     /// Keeps the values that the request took from its answer, for the requests after it
     fn save(&self, place: Place, request: &Request, result: &StepResult, incoming: &Incoming) {
         let Incoming {
@@ -673,7 +695,27 @@ impl Answer {
             result,
             shown: show(&incoming),
             incoming: Some(incoming),
+            place: None,
         }
+    }
+
+    /// The type of the body, without its charset
+    pub fn kind(&self) -> String {
+        let headers = self.incoming.iter().flat_map(|incoming| &incoming.headers);
+        let kind = headers.filter(|(name, _)| name.eq_ignore_ascii_case("content-type"));
+        let mut kind = kind.map(|(_, kind)| kind.split(';').next().unwrap_or_default());
+        kind.next_back().unwrap_or_default().trim().to_lowercase()
+    }
+
+    /// The names and values of the cookies that came with it
+    pub fn cookies(&self) -> Vec<(String, String)> {
+        let headers = self.incoming.iter().flat_map(|incoming| &incoming.headers);
+        let cookies = headers.filter(|(name, _)| name.eq_ignore_ascii_case("set-cookie"));
+        let split = |(_, cookie): &(String, String)| {
+            let (name, value) = cookie.split_once('=').unwrap_or((cookie, ""));
+            (name.trim().to_string(), value.trim().to_string())
+        };
+        cookies.map(split).collect()
     }
 
     /// The body as it arrived, without making it nicer to read
@@ -715,6 +757,7 @@ impl Answer {
             result,
             incoming: None,
             shown: Shown::default(),
+            place: None,
         }
     }
 }
@@ -775,7 +818,7 @@ pub mod tests {
     use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpListener;
     use std::sync::Arc;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::AtomicUsize;
 
     use super::*;
 
@@ -949,6 +992,7 @@ pub mod tests {
                 &Secrets::new(),
                 &session,
                 &Tokens::default(),
+                &AtomicBool::default(),
             )
         };
         assert_eq!(send("p|:login.yml", "dev").result.error, None);
@@ -958,6 +1002,37 @@ pub mod tests {
         let live = send("p|:me.yml", "live");
         assert!(live.result.error.unwrap().contains("token") && live.incoming.is_none());
         assert_eq!(asked.lock().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn drops_what_was_cancelled() {
+        static IS_CANCELLED: AtomicBool = AtomicBool::new(false);
+        // Somebody cancels while the server is still thinking
+        let (address, asked) = serve(|_| {
+            IS_CANCELLED.store(true, Ordering::Relaxed);
+            ("application/json", br#"{"token":"late"}"#.to_vec())
+        });
+        let folder = TestFolder::new(&[
+            COLLECTION,
+            ("login.yml", LOGIN),
+            ("environments/dev.yml", &environment(&address)),
+        ]);
+        let (opened, session) = (open(&folder.0), Session::new().unwrap());
+        for _ in 0..2 {
+            let (secrets, tokens) = (Secrets::new(), Tokens::default());
+            let answer = opened.send(
+                "p|:login.yml",
+                Some("dev".into()),
+                &secrets,
+                &session,
+                &tokens,
+                &IS_CANCELLED,
+            );
+            assert!(answer.incoming.is_none());
+        }
+        let place = ("p|:".to_string(), Some("dev".to_string()));
+        assert!(session.values(&place).is_empty());
+        assert_eq!(asked.lock().unwrap().len(), 1);
     }
 
     #[test]
@@ -974,6 +1049,7 @@ pub mod tests {
             &Secrets::new(),
             &Session::new().unwrap(),
             &Tokens::default(),
+            &AtomicBool::default(),
         );
         let asked = asked.lock().unwrap();
         assert!(

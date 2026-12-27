@@ -76,7 +76,7 @@ impl Main {
                         Button::new("send").h(CONTROL)
                             .primary()
                             .label("Send")
-                            .loading(self.sending.contains(id))
+                            .loading(self.sending.contains_key(id))
                             .on_click(cx.listener(|this, _, window, cx| this.send(&Send, window, cx))),
                     ),
                 )
