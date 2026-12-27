@@ -250,3 +250,6 @@ pip-selfcheck.json
 [Ll]ib64
 [Ll]ocal
 [Ss]cripts
+
+# env files
+.env*
