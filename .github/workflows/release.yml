@@ -62,6 +62,12 @@ jobs:
           printf %s "$APPLE_CERTIFICATE" | base64 --decode > "$file"
           security import "$file" -k "$KEYCHAIN" -f pkcs12 -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
           rm -f "$file"
+          # Apple's own certificates between its root and ours. Without them, the signature has no chain, and Apple
+          # rejects the app. The second one is for certificates that are made from 2027 on.
+          for name in DeveloperIDCA DeveloperIDG2CA; do
+            curl -fsSL "https://www.apple.com/certificateauthority/$name.cer" -o "$RUNNER_TEMP/$name.cer"
+            security import "$RUNNER_TEMP/$name.cer" -k "$KEYCHAIN"
+          done
           # Without this, macOS asks in a window whether codesign may use the key
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$KEYCHAIN" > /dev/null
           security list-keychains -d user -s "$KEYCHAIN" login.keychain-db

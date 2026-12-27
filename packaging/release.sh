@@ -36,7 +36,15 @@ if ! notary history > /dev/null 2>&1; then
   echo "Sign in once, as README.md says, and run this again." >&2
   exit 1
 fi
-notary submit dist/PingPong.dmg --wait
+answer=$(notary submit dist/PingPong.dmg --wait 2>&1) || true
+echo "$answer"
+if ! echo "$answer" | grep -q "status: Accepted"; then
+  echo "Apple didn't accept it. These are its reasons:" >&2
+  id=$(echo "$answer" | sed -n 's/^ *id: *//p' | head -1)
+  if [ -n "$id" ]; then notary log "$id" >&2; fi
+  exit 1
+fi
 xcrun stapler staple dist/PingPong.dmg
+xcrun stapler validate dist/PingPong.dmg
 spctl --assess --type open --context context:primary-signature --verbose dist/PingPong.dmg
 shasum -a 256 dist/PingPong.dmg
