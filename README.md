@@ -9,7 +9,7 @@ It is at its very beginning, and there is no download yet.
 ## What works
 
 - Send a request right after the first start. Nothing has to be set up or chosen before.
-- Save it in a collection of your project when you want to keep it. Requests that you don't save are still there the next time.
+- Save it in a collection of your project when you want to keep it, from its tab or from the history. Only what you save gets into a collection. Tabs that you don't save are still there the next time, and closing one asks when it would be lost.
 - Edit the method, address, parameters, login, headers and body of a request, rename it, or move it to the Trash
 - See the response, headers and checks
 - Add checks for the response, and save values from it
@@ -26,7 +26,7 @@ It is at its very beginning, and there is no download yet.
 - Work with a response: filter it by path, see its cookies and images, and click a value to save it as a variable or to check it
 - Cancel a request that takes too long
 - Export a project as a zip file, and import one, also from the web app
-- Look back at what you sent from a project and what came back, and send it again. The history stays on your Mac and never gets into the project. You can switch it off or clear it in the settings.
+- Look back at everything you sent from a project and what came back, send it again, or save it in a collection. The same request on one day is one line with a count, which opens to show each time. Nothing is deleted by itself. The history stays on your Mac and never gets into the project, and you can switch it off or clear it in the settings.
 - Keep several requests open in tabs
 - Press ⇧⌘P to find a request by its name or address, and everything else you can do
 - Give a project environments, such as `dev` and `live`, which all of its collections share. Values that you mark as secret stay in the keychain of your Mac, and the project has only their names.

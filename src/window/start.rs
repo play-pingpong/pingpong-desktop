@@ -7,7 +7,7 @@ use gpui_kit::component::button::*;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, StyledExt as _, h_flex, v_flex};
 use gpui_kit::*;
 
-use super::{ImportFile, Main, OpenFolder, Send};
+use super::{ImportFile, List, Main, OpenFolder, Send};
 use crate::form::CONTROL;
 use crate::space;
 
@@ -29,6 +29,7 @@ impl Main {
             .update(cx, |form, cx| form.address(cx).into_any_element());
         let look = cx.listener(|this, _, window, cx| {
             this.is_first = false;
+            this.show_list(List::Collections, window, cx);
             this.run(
                 None,
                 false,

@@ -40,8 +40,8 @@ pub struct Settings {
     pub appearance: Appearance,
     pub editor_size: u16,
     pub saves_history: bool,
-    /// For each project
-    pub most_history: usize,
+    /// Shows the same request on one day as one
+    pub groups_history: bool,
     pub looks_for_updates: bool,
 }
 
@@ -51,7 +51,7 @@ impl Default for Settings {
             appearance: Appearance::System,
             editor_size: 12,
             saves_history: true,
-            most_history: 100,
+            groups_history: true,
             looks_for_updates: true,
         }
     }
@@ -74,6 +74,8 @@ pub struct Space {
     /// The open requests
     pub tabs: Vec<String>,
     pub environment: Option<String>,
+    /// Which list was open the last time. Nothing before the first time.
+    pub shows_history: Option<bool>,
     /// How each collection runs, by its id
     pub setups: BTreeMap<String, Setup>,
 }
@@ -343,6 +345,25 @@ pub fn copy_of(opened: &Opened, text: &str) -> Result<String> {
 /// Saves a request in a collection, and returns its new id
 pub fn keep(opened: &Opened, id: &str, name: &str, target: &Target) -> Result<String> {
     let text = opened.text(id).ok_or("The request is not there any more")?;
+    let new = keep_text(opened, text, name, target)?;
+    if is_draft(id) {
+        remove(opened, id, &delete_file)?;
+    }
+    Ok(new)
+}
+
+/// For what has no place to keep it
+pub fn delete_file(path: &Path) -> Result<()> {
+    fs::remove_file(path).map_err(|error| problem(path, error))
+}
+
+/// Whether nobody has typed anything in it
+pub fn is_untouched(opened: &Opened, id: &str) -> bool {
+    opened.text(id).is_some_and(|text| text == REQUEST)
+}
+
+/// Saves a request with this text in a collection, and returns its id
+pub fn keep_text(opened: &Opened, text: &str, name: &str, target: &Target) -> Result<String> {
     let (root, collection, folder) = match target {
         Target::NewCollection(name) => {
             let home = opened.root(HOME).ok_or("No project is open")?;
@@ -368,11 +389,6 @@ pub fn keep(opened: &Opened, id: &str, name: &str, target: &Target) -> Result<St
     }
     let path = free(&place.join(&folder), &slug(name), ".yml");
     create(&path, &named(text, name)?)?;
-    if is_draft(id) {
-        remove(opened, id, &|path| {
-            fs::remove_file(path).map_err(|error| problem(path, error))
-        })?;
-    }
     Ok(format!(
         "{}|{collection}:{}",
         root.key,

@@ -9,12 +9,12 @@ use gpui_kit::component::{
 };
 use gpui_kit::*;
 
+use super::run::plural;
 use super::{Main, Preferences};
 use crate::form::CONTROL;
 use crate::space::{Appearance, Settings};
 
 const SIZES: [usize; 7] = [11, 12, 13, 14, 15, 16, 18];
-const AMOUNTS: [usize; 5] = [50, 100, 200, 500, 1000];
 
 type Pick = fn(&mut Settings, usize);
 
@@ -37,7 +37,7 @@ impl Main {
     ) {
         change(&mut self.state.settings);
         self.remember();
-        self.trim_history();
+        self.fill_history(cx);
         apply(&self.state.settings, window, cx);
         cx.notify();
     }
@@ -52,9 +52,10 @@ impl Main {
             return;
         }
         let main = cx.entity();
+        let bytes = crate::history::size_of(&self.space().history());
         window.open_dialog(cx, move |dialog, _, cx| {
             let settings = main.read(cx).state.settings.clone();
-            let is_empty = main.read(cx).history.is_empty();
+            let count = main.read(cx).history.len();
             let project = main.read(cx).space().name.clone();
             let modes = [
                 ("System", Appearance::System),
@@ -89,13 +90,16 @@ impl Main {
                 &SIZES,
                 |settings, size| settings.editor_size = u16::try_from(size).unwrap_or(12),
             );
-            let most = picker(
-                &main,
-                "How many requests to keep",
-                settings.most_history,
-                &AMOUNTS,
-                |settings, most| settings.most_history = most,
-            );
+            let groups = main.clone();
+            let groups = Switch::new("groups-history")
+                .checked(settings.groups_history)
+                .accessibility_label("Show repeated requests as one")
+                .on_change(move |is_on: &bool, window, cx| {
+                    let is_on = *is_on;
+                    groups.update(cx, |main, cx| {
+                        main.set(|settings| settings.groups_history = is_on, window, cx)
+                    })
+                });
             let (saves, clears) = (main.clone(), main.clone());
             let saves = Switch::new("saves-history")
                 .checked(settings.saves_history)
@@ -119,12 +123,9 @@ impl Main {
             let clear = Button::new("clear-history").h(CONTROL)
                 .outline()
                 .label("Clear history")
-                .disabled(is_empty)
+                .disabled(count == 0)
                 .on_click(move |_, window, cx| {
-                    clears.update(cx, |main, cx| {
-                        main.clear_history(cx);
-                        main.show_answer(window, cx);
-                    })
+                    clears.update(cx, |main, cx| main.ask_clear_history(window, cx))
                 });
             let heading = |text: &'static str| div().pt_2().font_semibold().child(text);
             dialog.title("Settings").w(px(520.)).child(
@@ -140,10 +141,22 @@ impl Main {
                         saves,
                         cx,
                     ))
-                    .child(row("Keep", Some("Requests for each project".into()), most, cx))
+                    .child(row(
+                        "Show repeated requests as one",
+                        Some("With the latest result, and how often you sent it that day.".into()),
+                        groups,
+                        cx,
+                    ))
                     .child(row(
                         "Clear history",
-                        Some(format!("Of {project}. Saved requests stay. It can't be undone.")),
+                        Some(match count {
+                            0 => format!("{project} has nothing in it."),
+                            _ => format!(
+                                "{project} has {} in it, {}. Nothing is deleted by itself.",
+                                plural(count, "request"),
+                                crate::project::size(bytes as usize)
+                            ),
+                        }),
                         clear,
                         cx,
                     ))

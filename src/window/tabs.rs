@@ -1,14 +1,22 @@
 //! The tabs of open requests, and the line at the bottom
 
+use std::collections::HashSet;
+use std::rc::Rc;
+use std::sync::Arc;
+
 use gpui_kit::assets::IconName as Icons;
 use gpui_kit::component::button::*;
 use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem};
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex};
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, WindowExt as _, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::{CloseTab, Main, NewRequest, method_label};
-use crate::project::{is_draft, is_run, method_and_url, owner_of, short_path};
+use super::library::{buttons, trash};
+use super::{CloseTab, Main, NewRequest, SaveRequest, method_label};
+use crate::form::CONTROL;
+use crate::history;
+use crate::project::{Opened, is_draft, is_run, method_and_url, owner_of, short_path};
 use crate::space;
 
 impl Main {
@@ -36,13 +44,115 @@ impl Main {
         }
     }
 
-    /// Closes tabs. What isn't saved in a collection yet stays in the list.
+    /// What isn't saved in a collection is only in its tab, so all of it has one
+    pub(super) fn open_drafts(&mut self) {
+        let Some(opened) = self.opened.clone() else {
+            return;
+        };
+        for node in self.nodes.iter().filter(|node| is_draft(&node.id)) {
+            let space = &mut self.state.spaces[self.state.active];
+            if !space.tabs.contains(&node.id) && !space::is_untouched(&opened, &node.id) {
+                space.tabs.push(node.id.clone());
+            }
+        }
+    }
+
+    /// Whether somebody could want to save it. An empty one isn't worth a mark.
+    fn is_unsaved(&self, id: &str) -> bool {
+        let is_touched = |opened: &Arc<Opened>| !space::is_untouched(opened, id);
+        is_draft(id) && self.opened.as_ref().is_some_and(is_touched)
+    }
+
+    /// Whether nothing is lost with an unsaved request: it is empty, or in the history as it is now
+    fn is_kept(&self, id: &str) -> bool {
+        if self.unsaved.contains_key(id) || self.stuck.contains_key(id) {
+            return false;
+        }
+        let opened = self.opened.as_ref();
+        let Some((opened, text)) = opened.and_then(|it| Some((it, it.text(id)?))) else {
+            return true;
+        };
+        let last = self.history.iter().find(|sent| sent.request == id);
+        let last = || history::load(&self.space().history(), last?.id);
+        space::is_untouched(opened, id) || last().is_some_and(|last| last.text == *text)
+    }
+
+    /// Closes tabs, and asks when something would be lost with them
     pub(super) fn close_tabs(
         &mut self,
         is_closed: impl Fn(&str) -> bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let closed = self.space().tabs.iter().filter(|tab| is_closed(tab));
+        let closed: Rc<HashSet<String>> = Rc::new(closed.cloned().collect());
+        let lost = closed.iter().filter(|id| is_draft(id) && !self.is_kept(id));
+        let lost: Vec<_> = lost.cloned().collect();
+        let Some(first) = lost.first().cloned() else {
+            return self.close_now(&closed, window, cx);
+        };
+        if window.has_active_dialog(cx) {
+            return;
+        }
+        let name = super::name_of_node(&self.nodes, &first).unwrap_or_default();
+        let (title, text) = match lost.len() {
+            1 => (
+                format!("Move “{name}” to the Trash?"),
+                "It isn't in a collection, and you haven't sent it as it is now.",
+            ),
+            count => (
+                format!("Move {count} requests to the Trash?"),
+                "They aren't in a collection, and you haven't sent them as they are now.",
+            ),
+        };
+        let (main, is_one) = (cx.entity().downgrade(), lost.len() == 1);
+        window.open_dialog(cx, move |dialog, _, _| {
+            let (close, closed) = (main.clone(), closed.clone());
+            let save = is_one.then(|| {
+                let (main, id) = (main.clone(), SharedString::from(first.clone()));
+                Button::new("save-first")
+                    .h(CONTROL)
+                    .ghost()
+                    .label("Save…")
+                    .on_click(move |_, window, cx| {
+                        window.close_dialog(cx);
+                        main.update(cx, |main, cx| {
+                            main.select(id.clone(), window, cx);
+                            main.save_request(&SaveRequest, window, cx);
+                        })
+                        .ok();
+                    })
+            });
+            dialog
+                .title(title.clone())
+                .w(px(440.))
+                .child(text)
+                .footer(buttons("Move to Trash", save))
+                .on_ok(move |_, window, cx| {
+                    close
+                        .update(cx, |main, cx| main.close_now(&closed, window, cx))
+                        .is_ok()
+                })
+        });
+    }
+
+    fn close_now(&mut self, closed: &HashSet<String>, window: &mut Window, cx: &mut Context<Self>) {
+        let is_closed = |tab: &str| closed.contains(tab);
+        for id in closed.iter().filter(|id| is_draft(id)) {
+            let is_kept = self.is_kept(id);
+            self.unsaved.remove(id.as_str());
+            self.stuck.remove(id.as_str());
+            let id = id.clone();
+            let work = move |opened: &Opened| {
+                // Its file can be gone already
+                if opened.text(&id).is_some() {
+                    let remove = if is_kept { space::delete_file } else { trash };
+                    space::remove(opened, &id, &remove)?;
+                }
+                Ok(None)
+            };
+            self.run(None, false, work, window, cx);
+        }
         let selected = self.selected.clone().unwrap_or_default();
         let tabs = std::mem::take(&mut self.space_mut().tabs);
         let place = tabs.iter().position(|tab| *tab == *selected).unwrap_or(0);
@@ -142,9 +252,14 @@ impl Main {
                                 .when(is_loose, |it| it.italic())
                                 .child(name.clone()),
                         )
-                        .when(is_draft(id), |tab| {
+                        .when(self.is_unsaved(id), |tab| {
                             tab.child(
                                 div()
+                                    .id("not-saved")
+                                    .tooltip(|window, cx| {
+                                        Tooltip::new("Not saved in a collection. ⌘S saves it.")
+                                            .build(window, cx)
+                                    })
                                     .size(px(6.))
                                     .flex_none()
                                     .rounded_full()
@@ -243,6 +358,10 @@ impl Main {
             (cx.theme().warning_foreground, "Not everything is saved")
         } else if is_saving {
             (cx.theme().muted_foreground, "Saving…")
+        } else if self.past.is_none()
+            && self.selected.as_ref().is_some_and(|id| self.is_unsaved(id))
+        {
+            (cx.theme().primary, "Not saved in a collection")
         } else {
             (cx.theme().success_foreground, "Everything is saved")
         };
