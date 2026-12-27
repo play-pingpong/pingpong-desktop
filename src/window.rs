@@ -19,6 +19,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use gpui_kit::assets::IconName as Icons;
+use gpui_kit::component::VirtualListScrollHandle;
 use gpui_kit::component::button::*;
 use gpui_kit::component::input::{EditorState, Input, InputEvent, InputState};
 use gpui_kit::component::list::ListItem;
@@ -35,7 +36,7 @@ use pingpong_core::{Outcome, Tokens};
 
 use crate::draft::Draft;
 use crate::form::{CONTROL, Form, FormEvent, editor};
-use crate::history::{Past, Sent};
+use crate::history::{Brief, Past, Sent};
 use crate::project::{
     Answer, HOME, Kind, Node, Opened, Session, is_draft, is_run, method_and_url, owner_of,
 };
@@ -66,8 +67,8 @@ actions!(
 /// What the side shows
 #[derive(Clone, Copy, PartialEq)]
 pub enum List {
-    Collections,
     History,
+    Collections,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -114,9 +115,15 @@ pub struct Main {
     /// Narrows the list down
     filter: Entity<InputState>,
     /// What was sent from this project, the newest first
-    history: Vec<Past>,
+    history: Vec<Brief>,
+    /// The lines of the history as it is shown, and their heights
+    sent: Rc<Vec<history::Line>>,
+    sent_sizes: Rc<Vec<Size<Pixels>>>,
+    sent_scroll: VirtualListScrollHandle,
+    /// The groups in it that are open
+    unfolded: HashSet<String>,
     /// The one from the history that is shown instead of the selected request
-    past: Option<u64>,
+    past: Option<Box<Past>>,
     past_file: Entity<EditorState>,
     /// The tab that the next request from the list takes over
     loose: Option<SharedString>,
@@ -244,6 +251,10 @@ impl Main {
             list: List::Collections,
             filter,
             history: Vec::new(),
+            sent: Rc::default(),
+            sent_sizes: Rc::default(),
+            sent_scroll: VirtualListScrollHandle::new(),
+            unfolded: HashSet::new(),
             past: None,
             loose: None,
             path,
@@ -501,7 +512,11 @@ impl Main {
             List::Collections => self.filter.read(cx).value().trim().to_lowercase(),
             List::History => String::new(),
         };
-        let nodes = self.nodes.iter();
+        if self.list == List::History {
+            self.fill_history(cx);
+        }
+        // What isn't saved in a collection is only in its tab
+        let nodes = self.nodes.iter().filter(|node| !is_draft(&node.id));
         let items: Vec<_> = nodes.filter_map(|node| self.item(node, &words)).collect();
         let selected = self.selected.clone();
         self.tree.update(cx, |tree, cx| {
@@ -583,12 +598,16 @@ impl Main {
         if !self.is_known(&id) {
             return;
         }
-        self.show_list(List::Collections, window, cx);
+        let was_past = self.past.is_some();
+        self.close_past(cx);
         let open = id.clone();
         // Settings are where their collection or folder is
         let id = SharedString::from(owner_of(&id).to_string());
         // One that the search hides couldn't be shown in the list
-        if self.tree.read(cx).index_of(&id).is_none() && !self.filter.read(cx).value().is_empty() {
+        let is_hidden = self.list == List::Collections
+            && !is_draft(&id)
+            && self.tree.read(cx).index_of(&id).is_none();
+        if is_hidden && !self.filter.read(cx).value().is_empty() {
             self.filter
                 .update(cx, |filter, cx| filter.set_value("", window, cx));
             self.fill_tree(window, cx);
@@ -599,10 +618,17 @@ impl Main {
             tree.set_selected_index(index, cx);
         });
         self.choose(open, window, cx);
+        if was_past {
+            self.show_answer(window, cx);
+        }
     }
 
     fn choose(&mut self, id: SharedString, window: &mut Window, cx: &mut Context<Self>) {
         self.open_tab(&id);
+        if is_run(&id) {
+            // The form isn't there then, and a field in it can have had it
+            self.focus.focus(window, cx);
+        }
         if self.selected.as_ref() == Some(&id) {
             return cx.notify();
         }
@@ -703,7 +729,7 @@ impl Main {
                 // Sending is what matters, so a full disk only means that it isn't in the history
                 let past = history.zip(sent).and_then(|(folder, sent)| {
                     let past = Past::new(sent, &answer)?;
-                    past.save(&folder).ok().map(|()| past)
+                    past.save(&folder).ok().map(|()| past.brief())
                 });
                 (opened, answer, past)
             })
@@ -719,8 +745,10 @@ impl Main {
                 this.sending.remove(&id);
                 this.is_first = false;
                 if let Some(past) = past {
-                    this.history.insert(0, past);
-                    this.trim_history();
+                    // Another one can have been faster
+                    let place = this.history.partition_point(|other| other.id > past.id);
+                    this.history.insert(place, past);
+                    this.fill_history(cx);
                 }
                 if this.past.is_none() {
                     this.tab = if answer.result.outcome == Outcome::Failed {
@@ -779,10 +807,10 @@ impl Main {
                             .underline()
                             .selected_index(self.list as usize)
                             .on_click(cx.listener(|this, index: &usize, window, cx| {
-                                let list = [List::Collections, List::History][*index];
+                                let list = [List::History, List::Collections][*index];
                                 this.show_list(list, window, cx)
                             }))
-                            .children(["Collections", "History"]),
+                            .children(["History", "Collections"]),
                     ),
             )
             .child(
@@ -829,28 +857,13 @@ impl Main {
                             .py_0()
                             .pl(px(8. + 14. * entry.depth() as f32))
                             .child(
-                                h_flex()
-                                    .h_full()
-                                    .gap_2()
-                                    .items_center()
-                                    .child(mark)
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .truncate()
-                                            .child(item.label.clone()),
-                                    )
-                                    .when(is_draft(&item.id), |row| {
-                                        let color = cx.theme().muted_foreground;
-                                        row.child(
-                                            div()
-                                                .pr_1()
-                                                .text_xs()
-                                                .text_color(color)
-                                                .child("Not saved"),
-                                        )
-                                    }),
+                                h_flex().h_full().gap_2().items_center().child(mark).child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .child(item.label.clone()),
+                                ),
                             )
                     })
                     .context_menu(move |_, entry, menu, window, cx| {
@@ -1913,7 +1926,7 @@ mod tests {
         test.press("cmd-enter");
         assert!(asked.lock().unwrap()[2].starts_with("GET /one "));
         test.main.read_with(test.cx, |main, _| {
-            assert!(main.past.is_none() && main.list == List::Collections);
+            assert!(main.past.is_none() && main.list == List::History);
             assert_eq!((main.nodes.len(), main.history.len()), (2, 3));
         });
 
@@ -2385,5 +2398,95 @@ mod tests {
             let place = main.answers[&a].place.clone().unwrap();
             assert_eq!(main.session.as_ref().unwrap().values(&place)["user_id"], 7);
         });
+    }
+
+    #[gpui_kit::test]
+    fn starts_with_the_history_and_saves_from_it(cx: &mut TestAppContext) {
+        let (address, _) = serve(|_| ("application/json", b"{}".to_vec()));
+        let mut test = Newcomer::new(app(), cx);
+        let main = test.main.clone();
+        test.main
+            .read_with(test.cx, |main, _| assert!(main.list == List::History));
+        test.write(&format!("{address}/users"));
+        for _ in 0..3 {
+            test.press("cmd-enter");
+        }
+        let lines = |test: &Newcomer| {
+            test.main.read_with(test.cx, |main, _| {
+                let line = |line: &history::Line| match line {
+                    history::Line::Day(_) => 0,
+                    history::Line::Sent { places, .. } => places.len(),
+                    history::Line::Time(_) => 100,
+                };
+                main.sent.iter().map(line).collect::<Vec<_>>()
+            })
+        };
+        assert_eq!(lines(&test), [0, 3]);
+        let last = test.main.read_with(test.cx, |main, _| main.history[0].id);
+        test.act(|window, cx| window.click(("past-count", last), cx));
+        assert_eq!(lines(&test), [0, 3, 100, 100, 100]);
+        // Only the count was clicked, and not the row under it
+        assert!(test.main.read_with(test.cx, |main, _| main.past.is_none()));
+        test.act(|window, cx| {
+            main.update(cx, |main, cx| {
+                main.set(|settings| settings.groups_history = false, window, cx)
+            })
+        });
+        assert_eq!(lines(&test), [0, 1, 1, 1]);
+
+        // Nothing of an unsaved request is in the list of collections
+        test.main.read_with(test.cx, |main, cx| {
+            let id = main.selected.clone().unwrap();
+            assert!(is_draft(&id) && main.tree.read(cx).index_of(&id).is_none());
+        });
+
+        // What was sent can be closed, because it is in the history. Anything else asks first.
+        let close = |test: &mut Newcomer| {
+            test.act(|window, cx| {
+                main.update(cx, |main, cx| main.close_tabs(|_| true, window, cx))
+            });
+            let mut asks = false;
+            test.act(|window, cx| asks = window.has_active_dialog(cx));
+            asks
+        };
+        assert!(!close(&mut test));
+        assert_eq!(test.names(), ["New request"]);
+        test.act(|window, cx| {
+            main.update(cx, |main, cx| {
+                main.form
+                    .update(cx, |form, cx| form.focus_address(window, cx))
+            })
+        });
+        test.write("http://localhost/never-sent");
+        test.cx.executor().advance_clock(PAUSE * 2);
+        wait(test.cx);
+        assert!(close(&mut test));
+        test.act(|window, cx| window.click("ok", cx));
+        test.cx.executor().advance_clock(Duration::from_secs(1));
+        wait(test.cx);
+        assert_eq!(test.names(), ["New request"]);
+
+        // From the history into a collection, with the same keys as from a tab
+        test.act(|window, cx| window.click(("past", last), cx));
+        test.press("cmd-s");
+        test.write("Users");
+        test.confirm();
+        let saved = "home|collections/my-collection:users.yml";
+        test.main.read_with(test.cx, |main, _| {
+            assert_eq!(main.selected.as_deref(), Some(saved));
+            assert!(main.past.is_none() && main.list == List::History);
+        });
+
+        // The next start opens the same list, and one that has collections begins with those
+        test.act(|window, cx| {
+            main.update(cx, |main, cx| main.show_list(List::Collections, window, cx))
+        });
+        let mut test = Newcomer::new(test.app, cx);
+        test.main
+            .read_with(test.cx, |main, _| assert!(main.list == List::Collections));
+        let folder = TestFolder::new(&[COLLECTION, ("a.yml", REQUEST)]);
+        test.accept(folder.0.clone());
+        test.main
+            .read_with(test.cx, |main, _| assert!(main.list == List::Collections));
     }
 }

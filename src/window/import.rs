@@ -12,7 +12,7 @@ use gpui_kit::component::{
 use gpui_kit::*;
 
 use super::library::buttons;
-use super::{ImportFile, Main, message};
+use super::{ImportFile, List, Main, message};
 use crate::form::CONTROL;
 use crate::import::{self, Files};
 use crate::project::Opened;
@@ -143,6 +143,8 @@ impl Main {
         cx: &mut Context<Self>,
     ) {
         self.is_first = false;
+        // Where it shows up
+        self.show_list(List::Collections, window, cx);
         let (name, files, first) = (
             preview.name.clone(),
             preview.files.all.clone(),

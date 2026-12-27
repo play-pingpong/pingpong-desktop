@@ -13,7 +13,7 @@ use gpui_kit::component::{ActiveTheme as _, IconName, StyledExt as _, WindowExt 
 use gpui_kit::*;
 
 use super::run::SETUP;
-use super::{ImportFile, Main, NewRequest, OpenFolder, SaveRequest};
+use super::{ImportFile, List, Main, NewRequest, OpenFolder, SaveRequest};
 use crate::draft::Body;
 use crate::form::CONTROL;
 use crate::menu::row;
@@ -23,6 +23,15 @@ use crate::transfer;
 
 pub type Act = Box<dyn Fn(&mut Main, &mut Window, &mut Context<Main>)>;
 type Work = Box<dyn FnOnce(&Opened) -> Result<Option<String>, String> + std::marker::Send>;
+
+/// What somebody wants to save in a collection
+#[derive(Clone)]
+pub enum Source {
+    /// The id of a request that isn't saved yet
+    Draft(SharedString),
+    /// A request from the history, as it was
+    Text(String),
+}
 
 /// Something that changes files. It runs between two saves, so it always knows what is in them. It returns the
 /// request to show afterwards.
@@ -89,6 +98,11 @@ impl Main {
         self.target = None;
         self.is_working = false;
         self.version += 1;
+        let list = match self.space().shows_history {
+            Some(false) => List::Collections,
+            _ => List::History,
+        };
+        self.set_list(list, window, cx);
         self.read_history(window, cx);
         let space = self.space().clone();
         self.remember();
@@ -101,6 +115,17 @@ impl Main {
                 }
                 this.show(opened, window, cx);
                 this.is_first = this.nodes.is_empty();
+                this.open_drafts();
+                if this.space().shows_history.is_none() {
+                    // Somebody who has collections already came for them
+                    let has_any = this.nodes.iter().any(|node| !is_draft(&node.id));
+                    let list = if has_any {
+                        List::Collections
+                    } else {
+                        List::History
+                    };
+                    this.show_list(list, window, cx);
+                }
                 let last = this.space().selected.clone().map(SharedString::from);
                 let last = last.filter(|id| this.is_known(id));
                 match last.or_else(|| first(&this.nodes)) {
@@ -772,18 +797,38 @@ impl Main {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(past) = self.past.clone() {
+            if !window.has_active_dialog(cx) {
+                self.save_past(*past, window, cx);
+            }
+            return;
+        }
         self.save(window, cx);
-        let (Some(opened), Some(id)) = (self.opened.clone(), self.selected.clone()) else {
+        let Some(id) = self.selected.clone() else {
             return;
         };
         if !is_draft(&id) || self.stuck.contains_key(&id) || window.has_active_dialog(cx) {
             return;
         }
         let url = self.form.read(cx).draft.url().to_string();
+        self.ask_save(Source::Draft(id), &url, window, cx);
+    }
+
+    /// Asks for a name and a collection
+    pub(super) fn ask_save(
+        &mut self,
+        source: Source,
+        url: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(opened) = self.opened.clone() else {
+            return;
+        };
         let name = if url.is_empty() {
             String::new()
         } else {
-            short(&url)
+            short(url)
         };
         let places = opened.places();
         let can_grow = opened.root(HOME).is_some_and(|home| home.can_grow());
@@ -817,7 +862,7 @@ impl Main {
                     name.select_all(window, cx);
                 });
             }
-            let (form, main, id) = (form.clone(), main.clone(), id.clone());
+            let (form, main, source) = (form.clone(), main.clone(), source.clone());
             dialog
                 .title("Save request")
                 .w(px(420.))
@@ -836,18 +881,18 @@ impl Main {
                         return false;
                     }
                     let place = place.clone();
-                    let id = id.clone();
+                    let source = source.clone();
                     main.update(cx, |main, cx| {
-                        main.keep(id, name, place, collection, window, cx)
+                        main.keep(source, name, place, collection, window, cx)
                     })
                     .is_ok()
                 })
         });
     }
 
-    pub(super) fn keep(
+    fn keep(
         &mut self,
-        id: SharedString,
+        source: Source,
         name: String,
         place: Option<String>,
         collection: String,
@@ -857,14 +902,20 @@ impl Main {
         self.is_first = false;
         self.target = place.clone();
         let target = place.map_or(Target::NewCollection(collection), Target::Place);
-        let old = id.to_string();
-        self.run(
-            Some(id),
-            false,
-            move |opened| space::keep(opened, &old, &name, &target).map(Some),
-            window,
-            cx,
-        );
+        match source {
+            Source::Draft(id) => {
+                let old = id.to_string();
+                let work =
+                    move |opened: &Opened| space::keep(opened, &old, &name, &target).map(Some);
+                self.run(Some(id), false, work, window, cx);
+            }
+            Source::Text(text) => {
+                let work = move |opened: &Opened| {
+                    space::keep_text(opened, &text, &name, &target).map(Some)
+                };
+                self.run(None, false, work, window, cx);
+            }
+        }
     }
 
     fn ask_name(
@@ -1082,12 +1133,7 @@ impl Main {
                     ));
             }
         }
-        if is_draft(id) {
-            menu = menu.item(item(
-                "Save…",
-                Box::new(|main, window, cx| main.save_request(&SaveRequest, window, cx)),
-            ));
-        } else if path.as_ref().is_some_and(|path| {
+        if path.as_ref().is_some_and(|path| {
             is_folder || path.is_file() || path.join("opencollection.yml").is_file()
         }) {
             let (id, name) = (id.to_string(), name.to_string());
