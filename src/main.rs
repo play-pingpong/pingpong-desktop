@@ -17,7 +17,8 @@ use gpui_kit::*;
 
 use space::Store;
 use window::{
-    Main, NewProject, NewRequest, OpenFolder, Preferences, SaveAnswer, SaveRequest, SearchAll, Send,
+    CloseTab, Main, NewProject, NewRequest, OpenFolder, Preferences, SaveAnswer, SaveRequest,
+    SearchAll, Send,
 };
 
 actions!(
@@ -35,7 +36,10 @@ actions!(
     ]
 );
 
-gpui_kit::assets::icon_assets!(MoreIcons, [Clock, Layers, Lock, LockOpen]);
+gpui_kit::assets::icon_assets!(
+    MoreIcons,
+    [Clock, Funnel, Layers, Lock, LockOpen, Save, Send]
+);
 
 /// The icons of the components, and those that only this app needs
 struct Icons;
@@ -126,7 +130,8 @@ fn add_menus(cx: &mut App) {
         KeyBinding::new("cmd-q", Quit, None),
         KeyBinding::new("cmd-h", Hide, None),
         KeyBinding::new("alt-cmd-h", HideOthers, None),
-        KeyBinding::new("cmd-w", CloseWindow, None),
+        KeyBinding::new("cmd-w", CloseTab, None),
+        KeyBinding::new("cmd-shift-w", CloseWindow, None),
         KeyBinding::new("cmd-m", Minimize, None),
         KeyBinding::new("ctrl-cmd-f", FullScreen, None),
         KeyBinding::new("cmd-n", NewRequest, None),
@@ -158,6 +163,7 @@ fn add_menus(cx: &mut App) {
             MenuItem::action("Save Request…", SaveRequest),
             MenuItem::action("Save Response As…", SaveAnswer),
             MenuItem::separator(),
+            MenuItem::action("Close Tab", CloseTab),
             MenuItem::action("Close Window", CloseWindow),
         ]),
         Menu::new("Edit").items([

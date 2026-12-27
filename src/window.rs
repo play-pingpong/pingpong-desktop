@@ -4,6 +4,7 @@ mod history;
 mod library;
 mod settings;
 mod start;
+mod tabs;
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fs;
@@ -12,6 +13,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
+use gpui_kit::assets::IconName as Icons;
 use gpui_kit::component::button::*;
 use gpui_kit::component::input::{EditorState, Input, InputEvent, InputState};
 use gpui_kit::component::list::ListItem;
@@ -19,7 +21,8 @@ use gpui_kit::component::resizable::{h_resizable, resizable_panel};
 use gpui_kit::component::tab::TabBar;
 use gpui_kit::component::tree::{TreeEvent, TreeItem, TreeState, tree};
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, IconName, Sizable as _, StyledExt as _, h_flex, v_flex,
+    ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, StyledExt as _, h_flex,
+    v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -43,7 +46,8 @@ actions!(
         Send,
         SaveAnswer,
         SearchAll,
-        Preferences
+        Preferences,
+        CloseTab
     ]
 );
 
@@ -52,6 +56,13 @@ actions!(
 pub enum List {
     Collections,
     History,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Results {
+    All,
+    Successful,
+    Failed,
 }
 
 const TABS: [&str; 3] = ["Body", "Headers", "Checks"];
@@ -95,6 +106,12 @@ pub struct Main {
     /// The one from the history that is shown instead of the selected request
     past: Option<u64>,
     past_file: Entity<EditorState>,
+    /// The tab that the next request from the list takes over
+    loose: Option<SharedString>,
+    /// Whether a response is shown as it arrived
+    is_raw: bool,
+    /// What the history shows: everything, or only what went well or wrong
+    results: Results,
     form: Entity<Form>,
     /// Edits that aren't in their files yet
     unsaved: BTreeMap<SharedString, Draft>,
@@ -194,6 +211,9 @@ impl Main {
             filter,
             history: Vec::new(),
             past: None,
+            loose: None,
+            is_raw: false,
+            results: Results::All,
             past_file: cx.new(|cx| EditorState::new(window, cx).language("yaml")),
             form,
             unsaved: BTreeMap::new(),
@@ -252,6 +272,7 @@ impl Main {
             stuck.draft = draft;
             return;
         }
+        self.keep_tab(&id);
         self.unsaved.insert(id, draft);
         self.pause = Some(cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(PAUSE).await;
@@ -400,6 +421,9 @@ impl Main {
             .selected
             .take()
             .filter(|id| self.methods.contains_key(id));
+        let methods = self.methods.clone();
+        let tabs = &mut self.space_mut().tabs;
+        tabs.retain(|tab| methods.contains_key(tab.as_str()));
         self.fill_tree(window, cx);
         self.show_file(window, cx);
     }
@@ -478,7 +502,13 @@ impl Main {
     fn show_answer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let answer = self.answer();
         let (text, is_json) = answer
-            .map(|answer| (answer.shown.text.clone(), answer.shown.is_json))
+            .map(|answer| {
+                let is_json = answer.shown.is_json;
+                if is_json && self.is_raw {
+                    return (answer.received(), true);
+                }
+                (answer.shown.text.clone(), is_json)
+            })
             .unwrap_or_default();
         self.body.update(cx, |body, cx| {
             body.set_highlighter(if is_json { "json" } else { "text" }, cx);
@@ -508,8 +538,9 @@ impl Main {
     }
 
     fn choose(&mut self, id: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_tab(&id);
         if self.selected.as_ref() == Some(&id) {
-            return;
+            return cx.notify();
         }
         self.space_mut().selected = Some(id.to_string());
         self.selected = Some(id);
@@ -545,6 +576,7 @@ impl Main {
         if self.stuck.contains_key(&id) || !self.sending.insert(id.clone()) {
             return;
         }
+        self.keep_tab(&id);
         self.waiting.push((id, environment));
         // Sends it when there is nothing to save, or as soon as it is saved
         self.save(window, cx);
@@ -701,7 +733,7 @@ impl Main {
             .child(
                 h_flex()
                     .flex_none()
-                    .gap_1()
+                    .gap_2()
                     .p_2()
                     .child(
                         Input::new(&self.filter)
@@ -715,11 +747,11 @@ impl Main {
                             })
                             .flex_1(),
                     )
-                    .children((!is_history).then(|| {
-                        library::plus("new-request").on_click(cx.listener(|this, _, window, cx| {
-                            this.new_request(&NewRequest, window, cx)
-                        }))
-                    })),
+                    .child(if is_history {
+                        self.results_picker(cx).into_any_element()
+                    } else {
+                        self.adder(cx).into_any_element()
+                    }),
             )
             .child(if is_history {
                 div().flex_1().min_h_0().child(self.history_list(cx))
@@ -792,6 +824,7 @@ impl Main {
                         .children(problems),
                 )
             })
+            .child(self.environments_button(opened, cx))
     }
 
     fn request(
@@ -814,25 +847,32 @@ impl Main {
             } else {
                 div().flex_1().into_any_element()
             })
-            .when(is_draft(id), |bar| {
-                bar.child(
-                    Button::new("save-request")
-                        .outline()
-                        .label("Save…")
-                        .tooltip_with_action("Save", &SaveRequest, None)
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.save_request(&SaveRequest, window, cx)
-                        })),
-                )
-            })
             .child(
                 Button::new("send")
                     .primary()
+                    .icon(Icon::new(Icons::Send))
                     .label("Send")
                     .tooltip_with_action("Send", &Send, None)
                     .disabled(!is_readable || self.stuck.contains_key(id))
                     .loading(self.sending.contains(id))
                     .on_click(cx.listener(|this, _, window, cx| this.send(&Send, window, cx))),
+            )
+            .child(
+                Button::new("save-request")
+                    .outline()
+                    .icon(Icon::new(Icons::Save))
+                    .map(|button| {
+                        if is_draft(id) {
+                            button.tooltip_with_action("Save to a collection", &SaveRequest, None)
+                        } else {
+                            button.tooltip("Saved. Your changes are saved as you type.")
+                        }
+                    })
+                    .accessibility_label("Save to a collection")
+                    .disabled(!is_draft(id))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.save_request(&SaveRequest, window, cx)
+                    })),
             );
         let request = if is_readable {
             self.form.clone().into_any_element()
@@ -1040,6 +1080,7 @@ impl Render for Main {
             .on_action(cx.listener(Self::save_answer))
             .on_action(cx.listener(Self::search))
             .on_action(cx.listener(Self::settings))
+            .on_action(cx.listener(Self::close_tab))
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .text_size(cx.theme().font_size)
@@ -1079,11 +1120,19 @@ impl Render for Main {
                                         .size_range(px(180.)..px(480.))
                                         .child(self.sidebar(&opened, cx)),
                                 )
-                                .child(resizable_panel().child(content)),
+                                .child(
+                                    resizable_panel().child(
+                                        v_flex()
+                                            .size_full()
+                                            .children((!self.is_first).then(|| self.tabs(cx)))
+                                            .child(div().flex_1().min_h_0().child(content)),
+                                    ),
+                                ),
                         )
                         .into_any_element()
                 }
             })
+            .child(self.status(cx))
     }
 }
 
@@ -1992,5 +2041,68 @@ mod tests {
         let main = test.main.clone();
         test.act(|window, cx| main.update(cx, |main, cx| main.select(id("a.yml"), window, cx)));
         assert!(is_there(&test, "sub/b.yml") && is_there(&test, "a.yml"));
+    }
+
+    #[gpui_kit::test]
+    fn keeps_requests_open_in_tabs(cx: &mut TestAppContext) {
+        let folder = TestFolder::new(&[
+            COLLECTION,
+            ("a.yml", REQUEST),
+            ("b.yml", &REQUEST.replace("name: A", "name: B")),
+            ("c.yml", &REQUEST.replace("name: A", "name: C")),
+        ]);
+        let mut test = Newcomer::new(app(), cx);
+        test.accept(folder.0.clone());
+        let main = test.main.clone();
+        let tabs = |test: &Newcomer| {
+            let tabs = test
+                .main
+                .read_with(test.cx, |main, _| main.space().tabs.clone());
+            let names = tabs
+                .iter()
+                .map(|tab| tab.rsplit(':').next().unwrap().to_string());
+            names.collect::<Vec<_>>()
+        };
+        // Looking around uses one tab, and what was changed keeps its own
+        test.act(|window, cx| main.update(cx, |main, cx| main.select(id("b.yml"), window, cx)));
+        assert_eq!(tabs(&test), ["b.yml"]);
+        test.act(|_, cx| {
+            main.update(cx, |main, cx| {
+                main.form.update(cx, |form, cx| {
+                    form.draft.method = "PUT".into();
+                    cx.emit(FormEvent::Changed);
+                })
+            })
+        });
+        test.act(|window, cx| main.update(cx, |main, cx| main.select(id("c.yml"), window, cx)));
+        test.press("cmd-n");
+        assert_eq!(tabs(&test), ["b.yml", "c.yml", "request.yml"]);
+
+        // They are there after the next start, and the one beside follows a closed one
+        let mut test = Newcomer::new(test.app, cx);
+        let main = test.main.clone();
+        test.act(|window, cx| main.update(cx, |main, cx| main.select(id("b.yml"), window, cx)));
+        test.press("cmd-w");
+        assert_eq!(tabs(&test), ["c.yml", "request.yml"]);
+        test.main.read_with(test.cx, |main, _| {
+            assert_eq!(main.selected, Some(id("c.yml")))
+        });
+        test.act(|window, cx| main.update(cx, |main, cx| main.close_tabs(|_| true, window, cx)));
+        // There is always one, and closing never deletes a request
+        assert_eq!(tabs(&test), ["request.yml"]);
+        assert_eq!(test.names(), ["New request", "Shop"]);
+    }
+
+    #[test]
+    fn shortens_an_address() {
+        use crate::project::short_path;
+        for (url, short) in [
+            ("https://a.test/users/7?x=1", "/users/7?x=1"),
+            ("{{host}}/users", "/users"),
+            ("https://a.test", "https://a.test"),
+            ("", "New request"),
+        ] {
+            assert_eq!(short_path(url), short);
+        }
     }
 }

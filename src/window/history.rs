@@ -1,18 +1,20 @@
 //! The list beside the collections: what was sent from this project, and what came back
 
+use gpui_kit::assets::IconName as Icons;
 use gpui_kit::component::button::*;
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::tag::Tag;
 use gpui_kit::component::{
-    ActiveTheme as _, Selectable as _, Sizable as _, StyledExt as _, h_flex, v_flex,
+    ActiveTheme as _, Icon, Selectable as _, Sizable as _, StyledExt as _, h_flex, v_flex,
 };
 use gpui_kit::*;
 use pingpong_core::{Outcome, StepResult};
 
 use super::library::Job;
-use super::{List, Main, method_label};
+use super::{List, Main, Results, method_label};
 use crate::form::editor;
 use crate::history::{self, Past, moment};
-use crate::project::{Answer, short};
+use crate::project::{Answer, short_path};
 use crate::space;
 
 fn key(id: u64) -> SharedString {
@@ -143,10 +145,56 @@ impl Main {
         self.show_answer(window, cx);
     }
 
+    pub(super) fn results_picker(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let (main, current) = (cx.entity().downgrade(), self.results);
+        let is_empty = self.history.is_empty();
+        Button::new("results")
+            .outline()
+            .small()
+            .icon(Icon::new(Icons::Funnel))
+            .selected(current != Results::All)
+            .accessibility_label("Show only some")
+            .dropdown_menu(move |menu, _, _| {
+                let choices = [
+                    ("All Requests", Results::All),
+                    ("Successful", Results::Successful),
+                    ("Failed", Results::Failed),
+                ];
+                let menu = choices.into_iter().fold(menu, |menu, (label, results)| {
+                    let main = main.clone();
+                    let item = PopupMenuItem::new(label).checked(results == current);
+                    menu.item(item.on_click(move |_, _, cx| {
+                        main.update(cx, |main, cx| {
+                            main.results = results;
+                            cx.notify();
+                        })
+                        .ok();
+                    }))
+                });
+                let main = main.clone();
+                menu.separator().item(
+                    PopupMenuItem::new("Clear History")
+                        .disabled(is_empty)
+                        .on_click(move |_, window, cx| {
+                            main.update(cx, |main, cx| {
+                                main.clear_history(cx);
+                                main.show_answer(window, cx);
+                            })
+                            .ok();
+                        }),
+                )
+            })
+    }
+
     pub(super) fn history_list(&self, cx: &mut Context<Self>) -> AnyElement {
         let quiet = cx.theme().muted_foreground;
         let words = self.filter.read(cx).value().trim().to_lowercase();
-        let found = self.history.iter().filter(|past| {
+        let found = self.history.iter().filter(|past| match self.results {
+            Results::All => true,
+            Results::Successful => past.status < 400,
+            Results::Failed => past.status >= 400,
+        });
+        let found = found.filter(|past| {
             let status = past.status.to_string();
             [&past.url, &past.method, &past.name, &status]
                 .iter()
@@ -198,7 +246,7 @@ impl Main {
                                         .w_full()
                                         .truncate()
                                         .font_family(cx.theme().mono_font_family.clone())
-                                        .child(short(&past.url)),
+                                        .child(short_path(&past.url)),
                                 )
                                 .child(div().text_xs().text_color(quiet).child(time)),
                         )

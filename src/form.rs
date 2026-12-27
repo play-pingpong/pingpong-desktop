@@ -302,10 +302,24 @@ impl Form {
     }
 
     fn list(&self, list: List, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let (add, what) = match list {
-            List::Params => ("Add parameter", "parameter"),
-            List::Headers => ("Add header", "header"),
-            List::Fields => ("Add field", "field"),
+        let (add, what, first) = match list {
+            List::Params => ("Add parameter", "parameter", "Key"),
+            List::Headers => ("Add header", "header", "Name"),
+            List::Fields => ("Add field", "field", "Name"),
+        };
+        let border = cx.theme().border;
+        let quiet = cx.theme().muted_foreground;
+        let mono = cx.theme().mono_font_family.clone();
+        // A line between the cells and under each row, as in a table
+        let table_row = |on: AnyElement, name: AnyElement, value: AnyElement| {
+            let cell = || h_flex().h_full().border_l_1().border_color(border);
+            h_flex()
+                .h(px(34.))
+                .border_t_1()
+                .border_color(border)
+                .child(h_flex().w(px(36.)).flex_none().justify_center().child(on))
+                .child(cell().w(relative(0.38)).flex_none().child(name))
+                .child(cell().flex_1().min_w_0().child(value))
         };
         let rows = self.rows[list as usize]
             .iter()
@@ -315,58 +329,69 @@ impl Form {
                 let name = text(entry, "name").to_string();
                 // A path parameter gets its name from the address, and can't be left out
                 let is_path = list == List::Params && text(entry, "type") == "path";
-                let mono = cx.theme().mono_font_family.clone();
-                h_flex()
-                    .gap_2()
-                    .child(if is_path {
-                        div()
-                            .w(px(16.))
-                            .text_xs()
-                            .text_color(cx.theme().muted_foreground)
-                            .child("/:")
-                            .into_any_element()
-                    } else {
-                        Checkbox::new(("on", index))
-                            .checked(is_on(entry))
-                            .accessibility_label(format!("Send the {what} {name}"))
-                            .on_change(cx.listener(move |this, is_on: &bool, window, cx| {
-                                this.change(list, |entries| switch(&mut entries[index], *is_on));
-                                this.changed(None, window, cx);
-                            }))
-                            .into_any_element()
-                    })
-                    .child(
-                        Input::new(&row.name)
-                            .small()
-                            .disabled(is_path)
-                            .aria_label(format!("Name of the {what} {}", index + 1))
-                            .w(px(150.))
-                            .flex_none()
-                            .font_family(mono.clone()),
-                    )
-                    .child(
-                        Input::new(&row.value)
-                            .small()
-                            .aria_label(format!("Value of the {what} {name}"))
-                            .flex_1()
-                            .min_w_0()
-                            .font_family(mono),
-                    )
-                    .child(if is_path {
-                        div().w(px(24.)).into_any_element()
-                    } else {
-                        Button::new(("remove", index))
-                            .ghost()
-                            .small()
-                            .icon(IconName::Close)
-                            .accessibility_label(format!("Remove the {what} {name}"))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.change(list, |entries| drop(entries.remove(index)));
-                                this.changed(None, window, cx);
-                            }))
-                            .into_any_element()
-                    })
+                let on = if is_path {
+                    div()
+                        .text_xs()
+                        .text_color(quiet)
+                        .child("/:")
+                        .into_any_element()
+                } else {
+                    Checkbox::new(("on", index))
+                        .checked(is_on(entry))
+                        .accessibility_label(format!("Send the {what} {name}"))
+                        .on_change(cx.listener(move |this, is_on: &bool, window, cx| {
+                            this.change(list, |entries| switch(&mut entries[index], *is_on));
+                            this.changed(None, window, cx);
+                        }))
+                        .into_any_element()
+                };
+                let input = Input::new(&row.name)
+                    .appearance(false)
+                    .disabled(is_path)
+                    .aria_label(format!("Name of the {what} {}", index + 1))
+                    .font_family(mono.clone());
+                let value = Input::new(&row.value)
+                    .appearance(false)
+                    .aria_label(format!("Value of the {what} {name}"))
+                    .flex_1()
+                    .min_w_0()
+                    .font_family(mono.clone());
+                let remove = (!is_path).then(|| {
+                    Button::new(("remove", index))
+                        .ghost()
+                        .small()
+                        .icon(IconName::Close)
+                        .accessibility_label(format!("Remove the {what} {name}"))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.change(list, |entries| drop(entries.remove(index)));
+                            this.changed(None, window, cx);
+                        }))
+                });
+                let value = h_flex().w_full().pr_1().child(value).children(remove);
+                table_row(on, input.into_any_element(), value.into_any_element())
             });
+        let rows: Vec<_> = rows.collect();
+        let title = |text: &'static str| div().px_3().child(text).into_any_element();
+        let head = table_row(div().into_any_element(), title(first), title("Value"));
+        // The empty row at the end becomes one to type in
+        let empty = table_row(div().into_any_element(), title(first), title("Value"))
+            .id("add")
+            .text_color(quiet)
+            .role(Role::Button)
+            .aria_label(add)
+            .tab_index(0)
+            .cursor_pointer()
+            .hover(|row| row.bg(cx.theme().muted))
+            .on_click(cx.listener(move |this, _, window, cx| this.add(list, window, cx)));
+        let table = v_flex()
+            .border_1()
+            .border_t_0()
+            .border_color(border)
+            .rounded(cx.theme().radius)
+            .overflow_hidden()
+            .child(head.text_color(quiet))
+            .children(rows)
+            .child(empty);
         let secret = self
             .entries(list)
             .iter()
@@ -385,17 +410,8 @@ impl Form {
                     .overflow_y_scroll()
                     .p_3()
                     .gap_2()
-                    .children(rows.collect::<Vec<_>>())
-                    .child(
-                        h_flex().child(
-                            Button::new("add")
-                                .ghost()
-                                .small()
-                                .icon(IconName::Plus)
-                                .label(add)
-                                .on_click(cx.listener(move |this, _, window, cx| this.add(list, window, cx))),
-                        ),
-                    ),
+                    .children((list == List::Params).then(|| div().font_semibold().child("Query parameters")))
+                    .child(table),
             )
     }
 
@@ -460,7 +476,7 @@ impl Render for Form {
             count => format!(" {count}"),
         };
         let tabs = [
-            format!("Parameters{}", count(List::Params)),
+            format!("Params{}", count(List::Params)),
             format!("Headers{}", count(List::Headers)),
             "Body".into(),
             "File".into(),

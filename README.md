@@ -18,6 +18,7 @@ It is at its very beginning, and there is no download yet.
 - Open any folder as a project. One that has collections shows them, and one that has none gets its files as soon as you save the first request. If there are other files in the folder, the project gets its own folder `pingpong` in there. The next time you open the folder, you are back where you left off.
 - Move a collection from one project to another
 - Look back at what you sent from a project and what came back, and send it again. The history stays on your Mac and never gets into the project. You can switch it off or clear it in the settings.
+- Keep several requests open in tabs
 - Press ⇧⌘P to find a request by its name or address, and everything else you can do
 - Give a project environments, such as `dev` and `live`, which all of its collections share. Values that you mark as secret stay in the keychain of your Mac, and the project has only their names.
 
