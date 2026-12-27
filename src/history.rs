@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use pingpong_core::Incoming;
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::project::{Answer, size};
@@ -90,36 +91,44 @@ impl Past {
         }
     }
 
-    fn file(&self, folder: &Path) -> PathBuf {
-        folder.join(format!("{}.json", self.id))
-    }
-
     pub fn save(&self, folder: &Path) -> Result<(), String> {
-        let written = (|| {
-            fs::create_dir_all(folder)?;
-            let mut options = File::options();
-            options.write(true).create_new(true);
-            // Only for the person whose Mac this is
-            #[cfg(unix)]
-            std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-            options
-                .open(self.file(folder))?
-                .write_all(&serde_json::to_vec(self)?)
-        })();
-        written.map_err(|error: std::io::Error| format!("{}: {error}", folder.display()))
+        write_file(folder, self.id, self)
     }
 
     pub fn delete(&self, folder: &Path) {
-        fs::remove_file(self.file(folder)).ok();
+        remove_file(folder, self.id);
     }
 }
 
+fn file(folder: &Path, id: u64) -> PathBuf {
+    folder.join(format!("{id}.json"))
+}
+
+pub fn write_file(folder: &Path, id: u64, what: &impl Serialize) -> Result<(), String> {
+    let written = (|| {
+        fs::create_dir_all(folder)?;
+        let mut options = File::options();
+        options.write(true).create_new(true);
+        // Only for the person whose Mac this is
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        options
+            .open(file(folder, id))?
+            .write_all(&serde_json::to_vec(what)?)
+    })();
+    written.map_err(|error: std::io::Error| format!("{}: {error}", folder.display()))
+}
+
+pub fn remove_file(folder: &Path, id: u64) {
+    fs::remove_file(file(folder, id)).ok();
+}
+
 /// The newest first. A file that can't be read is left out.
-pub fn read(folder: &Path) -> Vec<Past> {
+pub fn read<T: DeserializeOwned>(folder: &Path, id: fn(&T) -> u64) -> Vec<T> {
     let files = fs::read_dir(folder).into_iter().flatten().flatten();
     let read = |path: PathBuf| serde_json::from_slice(&fs::read(path).ok()?).ok();
-    let mut list: Vec<Past> = files.filter_map(|file| read(file.path())).collect();
-    list.sort_by_key(|past| std::cmp::Reverse(past.id));
+    let mut list: Vec<T> = files.filter_map(|file| read(file.path())).collect();
+    list.sort_by_key(|past| std::cmp::Reverse(id(past)));
     list
 }
 
@@ -181,13 +190,14 @@ mod tests {
         for id in 1..=5 {
             past(id, 1).save(&folder.0).unwrap();
         }
-        let mut list = read(&folder.0);
+        let all = || read(&folder.0, |past: &Past| past.id);
+        let mut list = all();
         assert_eq!(
             list.iter().map(|past| past.id).collect::<Vec<_>>(),
             [5, 4, 3, 2, 1]
         );
         trim(&mut list, 3, &folder.0);
-        assert_eq!((list.len(), &read(&folder.0)), (3, &list));
+        assert_eq!((list.len(), &all()), (3, &list));
         // Not more than fits in memory either
         let mut large = vec![past(9, MOST_IN_ALL), past(8, 1)];
         trim(&mut large, 100, &folder.0);

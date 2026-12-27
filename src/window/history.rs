@@ -15,6 +15,7 @@ use super::{List, Main, Results, method_label};
 use crate::form::{CONTROL, editor};
 use crate::history::{self, Past, moment};
 use crate::project::{Answer, short_path};
+use crate::run::{self, PastRun};
 use crate::space;
 
 fn key(id: u64) -> SharedString {
@@ -32,14 +33,17 @@ pub fn status_tag(status: u16) -> Tag {
 impl Main {
     pub(super) fn read_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.history.clear();
+        self.past_runs.clear();
         let (Some(session), folder) = (self.session.clone(), self.space().history()) else {
             return;
         };
-        let read = cx
-            .background_executor()
-            .spawn(async move { history::read(&folder) });
+        let runs = self.space().runs();
+        let read = cx.background_executor().spawn(async move {
+            let list = history::read(&folder, |past: &Past| past.id);
+            (list, history::read(&runs, |run: &PastRun| run.id))
+        });
         cx.spawn_in(window, async move |this, cx| {
-            let list = read.await;
+            let (list, runs) = read.await;
             this.update(cx, |this, cx| {
                 if this.is_open(&session) {
                     // Something can have been sent in the meantime
@@ -49,6 +53,9 @@ impl Main {
                         .filter(|past| newest.is_none_or(|newest| past.id < newest));
                     this.history.extend(older);
                     this.trim_history();
+                    for run in runs {
+                        run::add(&mut this.past_runs, run);
+                    }
                     cx.notify();
                 }
             })
@@ -65,6 +72,10 @@ impl Main {
     pub(super) fn clear_history(&mut self, cx: &mut Context<Self>) {
         let folder = self.space().history();
         history::trim(&mut self.history, 0, &folder);
+        let folder = self.space().runs();
+        for run in self.past_runs.drain(..) {
+            history::remove_file(&folder, run.id);
+        }
         self.close_past(cx);
     }
 
@@ -75,7 +86,11 @@ impl Main {
 
     /// The answer that is shown: one from the history, or the last one of the selected request
     pub(super) fn shown(&self) -> Option<SharedString> {
-        self.past.map(key).or_else(|| self.selected.clone())
+        let run = || self.answer_of_run();
+        self.past
+            .map(key)
+            .or_else(run)
+            .or_else(|| self.selected.clone())
     }
 
     fn look_at_past(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
@@ -147,7 +162,7 @@ impl Main {
 
     pub(super) fn results_picker(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let (main, current) = (cx.entity().downgrade(), self.results);
-        let is_empty = self.history.is_empty();
+        let is_empty = self.history.is_empty() && self.past_runs.is_empty();
         Button::new("results")
             .size(CONTROL)
             .outline()

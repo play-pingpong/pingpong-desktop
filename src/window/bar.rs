@@ -14,6 +14,7 @@ use gpui_kit::component::{
 use gpui_kit::*;
 
 use super::library::Act;
+use super::run::SETUP;
 use super::{ImportFile, List, Main, NewRequest, OpenFolder, Preferences, SearchAll, method_label};
 use crate::form::CONTROL;
 use crate::project::{Kind, Node, Opened, method_and_url};
@@ -189,6 +190,18 @@ impl Main {
             Icons::Clock,
             Box::new(|main, window, cx| main.show_list(List::History, window, cx)),
         ));
+        let collections = self.nodes.iter().filter(|node| {
+            matches!(node.kind, Kind::Folder(_))
+                && self.opened.iter().any(|it| it.find(&node.id).is_some())
+        });
+        commands.extend(collections.map(|node| {
+            let id = node.id.clone();
+            command(
+                format!("Run {}", node.name),
+                Icons::Play,
+                Box::new(move |main, window, cx| main.open_run(&id, SETUP, window, cx)),
+            )
+        }));
         let current = self.environment();
         let names = self
             .opened
