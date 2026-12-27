@@ -8,13 +8,12 @@ use gpui_kit::component::button::*;
 use gpui_kit::component::dialog::{DialogAction, DialogClose, DialogFooter};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
-use gpui_kit::component::{
-    ActiveTheme as _, IconName, Sizable as _, StyledExt as _, WindowExt as _, v_flex,
-};
+use gpui_kit::component::{ActiveTheme as _, IconName, StyledExt as _, WindowExt as _, v_flex};
 use gpui_kit::*;
 
 use super::{Main, NewRequest, OpenFolder, SaveRequest};
 use crate::draft::Body;
+use crate::form::CONTROL;
 use crate::project::{HOME, Kind, Node, Opened, Session, is_draft, join, name_of, short};
 use crate::space::{self, Found, Link, Space, State, Store, Target, look_at};
 
@@ -449,8 +448,8 @@ impl Main {
         let main = cx.entity().downgrade();
         let can_grow = self.space().can_grow();
         Button::new("add")
+            .size(CONTROL)
             .outline()
-            .small()
             .icon(IconName::Plus)
             .accessibility_label("Add")
             .dropdown_menu(move |menu, _, _| {
@@ -758,7 +757,7 @@ impl Main {
             dialog
                 .title(title)
                 .w(px(420.))
-                .child(Input::new(&input).aria_label("Name"))
+                .child(Input::new(&input).min_h(CONTROL).aria_label("Name"))
                 .footer(buttons(action, None))
                 .on_ok(move |_, window, cx| {
                     let name = name.read(cx).value().trim().to_string();
@@ -1034,8 +1033,8 @@ fn first(nodes: &[Node]) -> Option<SharedString> {
 pub fn buttons(action: &'static str, other: Option<Button>) -> DialogFooter {
     DialogFooter::new()
         .children(other)
-        .child(DialogClose::new().trigger(|button| button.outline().label("Cancel")))
-        .child(DialogAction::new().child(Button::new("ok").primary().label(action)))
+        .child(DialogClose::new().trigger(|button| button.h(CONTROL).outline().label("Cancel")))
+        .child(DialogAction::new().child(Button::new("ok").h(CONTROL).primary().label(action)))
 }
 
 struct SaveForm {
@@ -1062,6 +1061,7 @@ impl Render for SaveForm {
         let places = self.places.clone();
         let new = self.can_grow.then(|| (None, NEW.to_string()));
         let place = Button::new("place")
+            .h(CONTROL)
             .outline()
             .dropdown_caret(true)
             .label(label.unwrap_or_else(|| NEW.into()))
@@ -1094,14 +1094,18 @@ impl Render for SaveForm {
         v_flex()
             .gap_2()
             .child(label("Name", cx))
-            .child(Input::new(&self.name).aria_label("Name of the request"))
+            .child(
+                Input::new(&self.name)
+                    .min_h(CONTROL)
+                    .aria_label("Name of the request"),
+            )
             .child(div().h_1())
             .child(label("Collection", cx))
             .child(place)
-            .children(
-                self.place
-                    .is_none()
-                    .then(|| Input::new(&self.collection).aria_label("Name of the collection")),
-            )
+            .children(self.place.is_none().then(|| {
+                Input::new(&self.collection)
+                    .min_h(CONTROL)
+                    .aria_label("Name of the collection")
+            }))
     }
 }

@@ -15,6 +15,7 @@ use gpui_kit::*;
 
 use super::library::Act;
 use super::{List, Main, NewRequest, OpenFolder, Preferences, SearchAll, method_label};
+use crate::form::CONTROL;
 use crate::project::{Kind, Node, Opened, method_and_url};
 
 pub const HEIGHT: f32 = 52.;
@@ -51,6 +52,7 @@ impl Main {
             .child(divider())
             .child(div().min_w_0().max_w(px(280.)).child(self.switcher(cx)));
         let search = Button::new("search")
+            .h(CONTROL)
             .outline()
             .accessibility_label("Search everything")
             .text_color(quiet)
@@ -79,6 +81,7 @@ impl Main {
                     .child(divider())
                     .child(
                         Button::new("settings")
+                            .size(CONTROL)
                             .ghost()
                             .icon(IconName::Settings)
                             .tooltip_with_action("Settings", &Preferences, None)

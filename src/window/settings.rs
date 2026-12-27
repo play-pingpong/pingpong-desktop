@@ -10,6 +10,7 @@ use gpui_kit::component::{
 use gpui_kit::*;
 
 use super::{Main, Preferences};
+use crate::form::CONTROL;
 use crate::space::{Appearance, Settings};
 
 const SIZES: [usize; 7] = [11, 12, 13, 14, 15, 16, 18];
@@ -74,6 +75,7 @@ impl Main {
                     })
             });
             let modes = h_flex()
+                .h(CONTROL)
                 .p(px(2.))
                 .gap(px(2.))
                 .border_1()
@@ -104,9 +106,8 @@ impl Main {
                         main.set(|settings| settings.saves_history = is_on, window, cx)
                     })
                 });
-            let clear = Button::new("clear-history")
+            let clear = Button::new("clear-history").h(CONTROL)
                 .outline()
-                .small()
                 .label("Clear history")
                 .disabled(is_empty)
                 .on_click(move |_, window, cx| {
@@ -165,8 +166,8 @@ fn picker(
 ) -> impl IntoElement + use<> {
     let main = main.clone();
     Button::new(name)
+        .h(CONTROL)
         .outline()
-        .small()
         .dropdown_caret(true)
         .accessibility_label(format!("{name}: {current}"))
         .child(current.to_string())

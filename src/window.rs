@@ -30,7 +30,7 @@ use pingpong_core::{CheckResult, Outcome};
 use serde_json::Value;
 
 use crate::draft::Draft;
-use crate::form::{Form, FormEvent, editor};
+use crate::form::{CONTROL, Form, FormEvent, editor};
 use crate::history::{Past, Sent};
 use crate::project::{
     Answer, HOME, Kind, Node, Opened, Session, is_draft, method_and_url, owner_of, size,
@@ -749,7 +749,7 @@ impl Main {
                     .p_2()
                     .child(
                         Input::new(&self.filter)
-                            .small()
+                            .min_h(CONTROL)
                             .prefix(IconName::Search)
                             .cleanable(true)
                             .aria_label(if is_history {
@@ -891,6 +891,7 @@ impl Main {
             })
             .child(
                 Button::new("send")
+                    .h(CONTROL)
                     .primary()
                     .icon(Icon::new(Icons::Send))
                     .label("Send")
@@ -901,6 +902,7 @@ impl Main {
             )
             .child(
                 Button::new("save-request")
+                    .size(CONTROL)
                     .outline()
                     .icon(Icon::new(Icons::Save))
                     .map(|button| {

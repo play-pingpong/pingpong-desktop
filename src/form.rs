@@ -20,6 +20,10 @@ use serde_json::Value;
 use crate::draft::{Body, Draft, Entry, is_on, is_secret, new_entry, switch, text};
 use crate::window::{message, method_color};
 
+/// Everything that somebody types in or chooses with, and what stands beside it, has the same height.
+/// A field of one line only takes it as `min_h`.
+pub const CONTROL: Pixels = px(32.);
+
 const METHODS: [&str; 7] = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"];
 /// The type in the file, and what people call it
 const BODIES: [(&str, &str); 5] = [
@@ -337,7 +341,7 @@ impl Form {
         h_flex()
             .flex_1()
             .min_w_0()
-            .h(px(32.))
+            .h(CONTROL)
             .pl_1()
             .border_1()
             .border_color(cx.theme().input)
@@ -366,7 +370,8 @@ impl Form {
         let table_row = |on: AnyElement, name: AnyElement, value: AnyElement| {
             let cell = || h_flex().h_full().border_l_1().border_color(border);
             h_flex()
-                .h(px(34.))
+                // With the line above it
+                .h(CONTROL + px(1.))
                 .border_t_1()
                 .border_color(border)
                 .child(h_flex().w(px(36.)).flex_none().justify_center().child(on))
@@ -481,8 +486,8 @@ impl Form {
             .find(|(kind, _)| *kind == current)
             .map_or("No body", |(_, label)| label);
         let kinds = Button::new("body-type")
+            .h(CONTROL)
             .outline()
-            .small()
             .dropdown_caret(true)
             .label(label)
             .dropdown_menu(move |menu, _, _| {
