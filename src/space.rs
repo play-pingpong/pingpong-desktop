@@ -6,7 +6,7 @@ use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use pingpong_core::{OnFailure, Result, Suite, change_file, write_file};
+use pingpong_core::{Files, OnFailure, Result, Suite, change_file, write_file};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
@@ -188,6 +188,15 @@ impl Store {
     pub fn create(&self, state: &mut State, name: &str) -> Result<()> {
         let folder = free(&self.0.join("workspaces"), &slug(name), "");
         create(&folder.join("workspace.yml"), &named(WORKSPACE, name)?)?;
+        self.add(state, Found::at(folder))
+    }
+
+    /// Makes a project from files that came from somewhere else. The caller has checked their paths.
+    pub fn import(&self, state: &mut State, name: &str, files: &Files) -> Result<()> {
+        let folder = free(&self.0.join("workspaces"), &slug(name), "");
+        for (path, text) in files {
+            create(&folder.join(path), text)?;
+        }
         self.add(state, Found::at(folder))
     }
 

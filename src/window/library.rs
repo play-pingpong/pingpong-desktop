@@ -4,6 +4,7 @@ use std::cell::Cell;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use gpui_kit::assets::IconName as Icons;
 use gpui_kit::component::button::*;
 use gpui_kit::component::dialog::{DialogAction, DialogClose, DialogFooter};
 use gpui_kit::component::input::{Input, InputState};
@@ -15,8 +16,10 @@ use super::run::SETUP;
 use super::{ImportFile, Main, NewRequest, OpenFolder, SaveRequest};
 use crate::draft::Body;
 use crate::form::CONTROL;
+use crate::menu::row;
 use crate::project::{HOME, Kind, Node, Opened, Session, is_draft, join, name_of, short};
 use crate::space::{self, Found, Link, Space, State, Store, Target, look_at};
+use crate::transfer;
 
 pub type Act = Box<dyn Fn(&mut Main, &mut Window, &mut Context<Main>)>;
 type Work = Box<dyn FnOnce(&Opened) -> Result<Option<String>, String> + std::marker::Send>;
@@ -288,12 +291,15 @@ impl Main {
 
     /// Takes any folder, and opens the project in it
     pub fn accept(&mut self, folders: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
-        // Projects are in YAML, so this can only be from another tool
+        // Projects are in YAML, so JSON can only be from another tool
         if let [file] = &folders[..]
             && file.is_file()
-            && file.extension().is_some_and(|ending| ending == "json")
+            && let Some(ending @ ("json" | "zip")) = file.extension().and_then(|it| it.to_str())
         {
-            return self.import(file.clone(), window, cx);
+            return match ending {
+                "zip" => self.import_project(file.clone(), window, cx),
+                _ => self.import(file.clone(), window, cx),
+            };
         }
         let open =
             |this: &mut Self, projects: Vec<Found>, window: &mut Window, cx: &mut Context<Self>| {
@@ -465,14 +471,17 @@ impl Main {
             .dropdown_menu(move |menu, _, _| {
                 let (request, collection, import) = (main.clone(), main.clone(), main.clone());
                 menu.item(
-                    PopupMenuItem::new("New Request").on_click(move |_, window, cx| {
-                        request
-                            .update(cx, |main, cx| main.new_request(&NewRequest, window, cx))
-                            .ok();
-                    }),
+                    row("New request")
+                        .icon(Icons::Send)
+                        .on_click(move |_, window, cx| {
+                            request
+                                .update(cx, |main, cx| main.new_request(&NewRequest, window, cx))
+                                .ok();
+                        }),
                 )
                 .item(
-                    PopupMenuItem::new("New Collection…")
+                    row("New collection")
+                        .icon(Icons::FolderPlus)
                         .disabled(!can_grow)
                         .on_click(move |_, window, cx| {
                             collection
@@ -481,11 +490,13 @@ impl Main {
                         }),
                 )
                 .item(
-                    PopupMenuItem::new("Import…").on_click(move |_, window, cx| {
-                        import
-                            .update(cx, |main, cx| main.ask_import(&ImportFile, window, cx))
-                            .ok();
-                    }),
+                    row("Import from Postman or OpenAPI")
+                        .icon(Icons::Upload)
+                        .on_click(move |_, window, cx| {
+                            import
+                                .update(cx, |main, cx| main.ask_import(&ImportFile, window, cx))
+                                .ok();
+                        }),
                 )
             })
     }
@@ -591,6 +602,7 @@ impl Main {
             self.store.has(space),
         );
         let spaces = self.state.spaces.iter().enumerate();
+        let own = name.clone();
         let names: Vec<_> = spaces
             .filter(|(_, space)| !space.is_closed)
             .map(|(index, space)| (index, space.name.clone()))
@@ -602,45 +614,153 @@ impl Main {
             .accessibility_label(format!("Project {name}"))
             .child(div().font_semibold().truncate().child(name))
             .dropdown_menu(move |menu, _, _| {
-                let item = |label: &str, act: Act| {
+                let item = |label: String, icon: Option<Icons>, act: Act| {
                     let main = main.clone();
-                    PopupMenuItem::new(label.to_string()).on_click(move |_, window, cx| {
+                    let item = icon.map_or(row(label.clone()), |icon| row(label).icon(icon));
+                    item.on_click(move |_, window, cx| {
                         main.update(cx, |main, cx| act(main, window, cx)).ok();
                     })
                 };
+                let menu = menu.min_w(px(240.)).max_w(px(340.));
                 let menu = names.iter().fold(menu, |menu, (index, name)| {
                     let index = *index;
                     let switch: Act =
                         Box::new(move |main, window, cx| main.switch_to(index, window, cx));
-                    menu.item(item(name, switch).checked(index == active))
+                    menu.item(item(name.clone(), None, switch).checked(index == active))
                 });
                 let reveal = folder.clone();
-                let remove: (_, Act) = if is_own {
-                    ("Move to Trash…", Box::new(Self::ask_trash))
+                let remove = if is_own {
+                    let label = format!("Delete {own}");
+                    item(label, Some(Icons::Trash), Box::new(Self::ask_trash)).danger()
                 } else {
-                    ("Close Project", Box::new(Self::close_project))
+                    let label = format!("Close {own}");
+                    item(label, Some(Icons::X), Box::new(Self::close_project))
                 };
                 menu.separator()
-                    .item(item("New Project…", Box::new(Self::ask_project)))
                     .item(item(
-                        "Open Folder…",
+                        "New project".into(),
+                        Some(Icons::Plus),
+                        Box::new(Self::ask_project),
+                    ))
+                    .item(item(
+                        "Open a folder".into(),
+                        Some(Icons::FolderOpen),
                         Box::new(|main, window, cx| main.choose_folder(&OpenFolder, window, cx)),
                     ))
-                    .separator()
-                    .item(item("Rename Project…", Box::new(Self::rename_project)))
                     .item(item(
-                        "Add Folder to Project…",
+                        "Import a project".into(),
+                        Some(Icons::Upload),
+                        Box::new(|main, window, cx| main.ask_import(&ImportFile, window, cx)),
+                    ))
+                    .item(item(
+                        format!("Export {own}"),
+                        Some(Icons::Download),
+                        Box::new(Self::export_project),
+                    ))
+                    .separator()
+                    .item(item(
+                        format!("Rename {own}"),
+                        Some(Icons::Pencil),
+                        Box::new(Self::rename_project),
+                    ))
+                    .item(item(
+                        "Add a folder to it".into(),
+                        Some(Icons::FolderPlus),
                         Box::new(|main, window, cx| {
                             main.ask_folders(Self::add_folders, window, cx)
                         }),
                     ))
                     .item(
-                        PopupMenuItem::new("Show in Finder")
+                        row("Show in Finder")
+                            .icon(Icons::FolderSearch)
                             .disabled(!folder.exists())
                             .on_click(move |_, _, cx| cx.reveal_path(&reveal)),
                     )
-                    .item(item(remove.0, remove.1))
+                    .item(remove)
             })
+    }
+
+    /// Writes the project into a zip file, as the web app does it
+    fn export_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // What was typed a moment ago belongs to it
+        self.save(window, cx);
+        let (space, name) = (self.space().clone(), self.space().name.clone());
+        let downloads = std::env::home_dir().unwrap_or_default().join("Downloads");
+        let file = format!("{}.zip", space::slug(&name));
+        let chosen = cx.prompt_for_new_path(&downloads, Some(&file));
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(path))) = chosen.await else {
+                return;
+            };
+            let has_folders = !space.projects.is_empty();
+            let write = cx.background_executor().spawn(async move {
+                let (zip, left_out) = transfer::write(&space.open())?;
+                std::fs::write(&path, zip)
+                    .map_err(|error| format!("{}: {error}", path.display()))?;
+                Ok::<_, String>(left_out)
+            });
+            let written = write.await;
+            this.update_in(cx, |this, window, cx| {
+                match written {
+                    Ok(left_out) => {
+                        let mut text = format!(
+                            "{name} is exported, without the values of its secret variables. Passwords typed directly into a request are in it."
+                        );
+                        if left_out > 0 {
+                            text += &format!(" Files that can't be read stayed out: {left_out}.");
+                        }
+                        if has_folders {
+                            text += " The folders that you added to it stayed out too.";
+                        }
+                        window.push_notification(text, cx);
+                    }
+                    Err(problem) => {
+                        this.problem = Some(format!("{name} can't be exported. {problem}").into())
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Makes a new project from a zip file
+    pub(super) fn import_project(
+        &mut self,
+        file: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let read = cx.background_executor().spawn(async move {
+            let name = name_of(&file);
+            let read = || {
+                let size = std::fs::metadata(&file).map_err(|error| error.to_string())?;
+                if size.len() > crate::import::MOST_BYTES {
+                    return Err("It is larger than 50 MB.".to_string());
+                }
+                transfer::read(&std::fs::read(&file).map_err(|error| error.to_string())?)
+            };
+            let name = name.trim_end_matches(".zip").to_string();
+            read()
+                .map(|files| (name.clone(), files))
+                .map_err(|problem| format!("{name} can't be imported. {problem}"))
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let read = read.await;
+            this.update_in(cx, |this, window, cx| match read {
+                Ok((name, files)) => {
+                    let add = |store: &Store, state: &mut State| store.import(state, &name, &files);
+                    this.go(add, window, cx);
+                }
+                Err(problem) => {
+                    this.problem = Some(problem.into());
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     // Requests and collections
@@ -1104,7 +1224,7 @@ impl Render for SaveForm {
                     menu.scrollable(true).max_h(px(320.)),
                     |menu, (id, name)| {
                         let form = form.clone();
-                        menu.item(PopupMenuItem::new(name).checked(id == current).on_click(
+                        menu.item(crate::menu::row(name).checked(id == current).on_click(
                             move |_, _, cx| {
                                 form.update(cx, |form, cx| {
                                     form.place = id.clone();

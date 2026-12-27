@@ -5,10 +5,12 @@ mod form;
 mod history;
 mod import;
 mod json;
+mod menu;
 mod project;
 mod rows;
 mod run;
 mod space;
+mod transfer;
 mod vault;
 mod window;
 
@@ -22,8 +24,8 @@ use gpui_kit::*;
 
 use space::Store;
 use window::{
-    CloseTab, ImportFile, Main, NewProject, NewRequest, OpenFolder, Preferences, SaveAnswer,
-    SaveRequest, SearchAll, Send,
+    CloseTab, EditEnvironments, ImportFile, Main, NewProject, NewRequest, OpenFolder, Preferences,
+    SaveAnswer, SaveRequest, SearchAll, Send,
 };
 
 actions!(
@@ -44,8 +46,26 @@ actions!(
 gpui_kit::assets::icon_assets!(
     MoreIcons,
     [
-        ArrowDown, ArrowUp, Clock, Funnel, Layers, Lock, LockOpen, Pause, Play, RotateCw, Save,
-        Send, Square, Upload, X
+        ArrowDown,
+        ArrowUp,
+        Clock,
+        Download,
+        FolderPlus,
+        FolderSearch,
+        Funnel,
+        Layers,
+        Lock,
+        LockOpen,
+        Pause,
+        Pencil,
+        Play,
+        RotateCw,
+        Save,
+        Send,
+        Square,
+        Trash,
+        Upload,
+        X
     ]
 );
 
@@ -119,6 +139,8 @@ pub fn use_colors(cx: &mut App) {
     let theme = Theme::global_mut(cx);
     theme.light_theme = light;
     theme.dark_theme = dark;
+    // One thin border on what has the focus, and nothing around it that a scrolling part would cut off
+    theme.focus_ring = false;
     // The top has the button that is used most
     theme.notification.placement = Anchor::BottomRight;
     Theme::sync_system_appearance(None, cx);
@@ -146,6 +168,7 @@ fn add_menus(cx: &mut App) {
         KeyBinding::new("shift-cmd-n", NewProject, None),
         KeyBinding::new("cmd-o", OpenFolder, None),
         KeyBinding::new("cmd-s", SaveRequest, None),
+        KeyBinding::new("cmd-e", EditEnvironments, None),
         KeyBinding::new("cmd-enter", Send, None),
         KeyBinding::new("cmd-shift-s", SaveAnswer, None),
         KeyBinding::new("cmd-,", Preferences, None),
@@ -187,7 +210,10 @@ fn add_menus(cx: &mut App) {
             MenuItem::action("Find", Search),
             MenuItem::action("Search Everything…", SearchAll),
         ]),
-        Menu::new("Request").items([MenuItem::action("Send", Send)]),
+        Menu::new("Request").items([
+            MenuItem::action("Send", Send),
+            MenuItem::action("Edit Environments…", EditEnvironments),
+        ]),
         Menu::new("View").items([MenuItem::action("Enter Full Screen", FullScreen)]),
         Menu::new("Window").items([
             MenuItem::action("Minimize", Minimize),

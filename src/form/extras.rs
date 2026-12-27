@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use gpui_kit::component::button::*;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::menu::DropdownMenu as _;
 use gpui_kit::component::{ActiveTheme as _, IconName, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -287,7 +287,7 @@ impl Form {
             .dropdown_menu(move |menu, _, _| {
                 choices.iter().fold(menu, |menu, (value, name)| {
                     let (form, value, pick) = (form.clone(), value.clone(), pick.clone());
-                    let item = PopupMenuItem::new(name.clone()).checked(value == current);
+                    let item = crate::menu::row(name.clone()).checked(value == current);
                     menu.item(item.on_click(move |_, window, cx| {
                         form.update(cx, |form, cx| {
                             pick(form, &value);

@@ -2,7 +2,7 @@
 
 use gpui_kit::assets::IconName as Icons;
 use gpui_kit::component::button::*;
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::menu::DropdownMenu as _;
 use gpui_kit::component::tag::Tag;
 use gpui_kit::component::{
     ActiveTheme as _, Icon, Selectable as _, Sizable as _, StyledExt as _, h_flex, v_flex,
@@ -177,7 +177,7 @@ impl Main {
                 ];
                 let menu = choices.into_iter().fold(menu, |menu, (label, results)| {
                     let main = main.clone();
-                    let item = PopupMenuItem::new(label).checked(results == current);
+                    let item = crate::menu::row(label).checked(results == current);
                     menu.item(item.on_click(move |_, _, cx| {
                         main.update(cx, |main, cx| {
                             main.results = results;
@@ -188,7 +188,7 @@ impl Main {
                 });
                 let main = main.clone();
                 menu.separator().item(
-                    PopupMenuItem::new("Clear History")
+                    crate::menu::row("Clear History")
                         .disabled(is_empty)
                         .on_click(move |_, window, cx| {
                             main.update(cx, |main, cx| {

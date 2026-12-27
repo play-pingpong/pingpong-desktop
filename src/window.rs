@@ -55,7 +55,8 @@ actions!(
         SearchAll,
         Preferences,
         CloseTab,
-        ImportFile
+        ImportFile,
+        EditEnvironments
     ]
 );
 
@@ -868,7 +869,7 @@ impl Main {
                         .children(problems),
                 )
             })
-            .child(self.environments_button(opened, cx))
+            .child(self.environments_button(cx))
     }
 
     fn settings_view(&self, id: &SharedString, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -1176,6 +1177,7 @@ impl Render for Main {
             .on_action(cx.listener(Self::search))
             .on_action(cx.listener(Self::settings))
             .on_action(cx.listener(Self::ask_import))
+            .on_action(cx.listener(Self::edit_environments))
             .on_action(cx.listener(Self::close_tab))
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
@@ -1414,6 +1416,7 @@ mod tests {
     // GPUI's macro of the same name would otherwise use itself without end
     use std::prelude::v1::test;
 
+    use gpui_kit::component::WindowExt as _;
     use gpui_kit::test::TestWindowExt as _;
     use gpui_kit::{TestAppContext, base::Root};
 
@@ -2480,5 +2483,42 @@ mod tests {
         });
         test.main
             .read_with(test.cx, |main, _| assert_eq!(main.past_runs.len(), 3));
+    }
+
+    #[gpui_kit::test]
+    fn opens_a_project_from_a_zip(cx: &mut TestAppContext) {
+        let mut test = Newcomer::new(app(), cx);
+        test.act(|window, cx| window.press("cmd-e", cx));
+        test.act(|window, cx| assert!(window.has_active_dialog(cx)));
+        test.act(|window, cx| window.close_dialog(cx));
+        let folder = TestFolder::new(&[
+            COLLECTION,
+            (
+                "a.yml",
+                "info:\n  name: A\n  type: http\nhttp:\n  method: GET\n  url: http://a.test\n",
+            ),
+            ("no.zip", "no"),
+        ]);
+        let opened = Opened {
+            roots: vec![crate::project::Root::read(HOME, &folder.0)],
+        };
+        let (zip, _) = crate::transfer::write(&opened).unwrap();
+        fs::write(folder.0.join("mine.zip"), zip).unwrap();
+        test.accept(folder.0.join("no.zip"));
+        test.main.read_with(test.cx, |main, _| {
+            assert!(
+                main.problem
+                    .as_ref()
+                    .unwrap()
+                    .contains("no can't be imported")
+            );
+        });
+        test.accept(folder.0.join("mine.zip"));
+        assert_eq!(
+            (&*test.project(), test.names()),
+            ("Shop", vec!["Shop".to_string()])
+        );
+        test.main
+            .read_with(test.cx, |main, _| assert!(main.store.has(main.space())));
     }
 }

@@ -10,7 +10,7 @@ use gpui_kit::assets::IconName as Icons;
 use gpui_kit::component::button::*;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::menu::DropdownMenu as _;
 use gpui_kit::component::tab::TabBar;
 use gpui_kit::component::tag::Tag;
 use gpui_kit::component::{
@@ -183,7 +183,7 @@ pub fn choice<T: Clone + PartialEq + 'static>(
             let choices = choices.iter().enumerate();
             choices.fold(menu, |menu, (at, (value, name))| {
                 let (main, value, pick) = (main.clone(), value.clone(), pick.clone());
-                let item = PopupMenuItem::new(name.clone()).checked(Some(at) == index);
+                let item = crate::menu::row(name.clone()).checked(Some(at) == index);
                 menu.item(item.on_click(move |_, window, cx| {
                     main.update(cx, |main, cx| pick(main, value.clone(), window, cx))
                         .ok();

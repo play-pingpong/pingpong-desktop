@@ -8,7 +8,7 @@ use gpui_kit::assets::IconName as Icons;
 use gpui_kit::component::button::*;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputState};
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::menu::DropdownMenu as _;
 use gpui_kit::component::{
     ActiveTheme as _, Icon, IconName, Selectable as _, WindowExt as _, h_flex, v_flex,
 };
@@ -16,9 +16,10 @@ use gpui_kit::*;
 use serde_json::Value;
 
 use super::library::{buttons, trash};
-use super::{Main, message};
+use super::{EditEnvironments, Main, message};
 use crate::draft::{Entry, is_on, is_secret, new_entry, switch, text};
 use crate::form::CONTROL;
+use crate::menu::{dot, row};
 use crate::project::{HOME, Opened, is_draft};
 use crate::space::{Environment, name_of_environment};
 use crate::vault::{self, Secrets};
@@ -35,16 +36,10 @@ impl Main {
         let names = opened.environments(id);
         let current = self.environment();
         let main = cx.entity().downgrade();
-        let files = self.edits(opened, current.as_slice());
-        let new = self.new_environment();
-        let color = match current {
-            Some(_) => cx.theme().success_foreground,
-            None => cx.theme().muted_foreground,
-        };
         Button::new("environment")
             .h(CONTROL)
             .ghost()
-            .child(div().size_2().flex_none().rounded_full().bg(color))
+            .child(dot(current.is_some(), cx))
             .child(
                 div()
                     .max_w(px(160.))
@@ -58,36 +53,116 @@ impl Main {
             .dropdown_caret(true)
             .dropdown_menu(move |menu, _, _| {
                 let choices = [None].into_iter().chain(names.iter().cloned().map(Some));
+                let menu = menu.min_w(px(280.)).max_w(px(340.));
                 let menu = choices.fold(menu, |menu, choice| {
                     let label = choice.clone().unwrap_or_else(|| NONE.into());
-                    let main = main.clone();
-                    menu.item(
-                        PopupMenuItem::new(label)
-                            .checked(choice == current)
-                            .on_click(move |_, _, cx| {
-                                main.update(cx, |main, cx| {
-                                    main.choose_environment(choice.clone(), cx)
-                                })
-                                .ok();
-                            }),
-                    )
-                });
-                let new = [("New Environment…".to_string(), new.clone())];
-                let edits = files.iter().cloned().chain(new);
-                edits.fold(menu.separator(), |menu, (label, environment)| {
-                    let main = main.clone();
-                    menu.item(PopupMenuItem::new(label).on_click(move |_, window, cx| {
-                        main.update(cx, |main, cx| {
-                            main.edit_environment(environment.clone(), window, cx)
-                        })
-                        .ok();
+                    let (main, is_current) = (main.clone(), choice == current);
+                    let item = row(label).dot(is_current && choice.is_some());
+                    menu.item(item.checked(is_current).on_click(move |_, _, cx| {
+                        main.update(cx, |main, cx| main.choose_environment(choice.clone(), cx))
+                            .ok();
                     }))
-                })
+                });
+                let main = main.clone();
+                let edit = row("Edit environments").icon(Icons::Layers).keys("cmd-e");
+                menu.separator().item(edit.on_click(move |_, window, cx| {
+                    main.update(cx, |main, cx| {
+                        main.edit_environments(&EditEnvironments, window, cx)
+                    })
+                    .ok();
+                }))
             })
     }
 
-    /// The environments that can be changed, and what to call that
-    fn edits(&self, opened: &Opened, names: &[String]) -> Vec<(String, Environment)> {
+    /// All environments that the open request can use, to choose one to edit
+    pub(super) fn edit_environments(
+        &mut self,
+        _: &EditEnvironments,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(opened) = self.opened.clone() else {
+            return;
+        };
+        if window.has_active_dialog(cx) {
+            return;
+        }
+        let names = opened.environments(self.selected.as_deref().unwrap_or_default());
+        let edits = self.edits(&opened, &names);
+        let (current, new) = (self.environment(), self.new_environment());
+        let main = cx.entity().downgrade();
+        window.open_dialog(cx, move |dialog, _, cx| {
+            let quiet = cx.theme().muted_foreground;
+            let open = |environment: &Environment| {
+                let (main, environment) = (main.clone(), environment.clone());
+                move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                    // First, because the next one is a dialog too
+                    window.close_dialog(cx);
+                    main.update(cx, |main, cx| {
+                        main.edit_environment(environment.clone(), window, cx)
+                    })
+                    .ok();
+                }
+            };
+            let rows = edits.iter().enumerate();
+            let rows = rows.map(|(index, (name, place, environment))| {
+                let is_current = current.as_ref() == Some(name);
+                Button::new(("environment", index))
+                    .ghost()
+                    .w_full()
+                    .h(CONTROL)
+                    .px_2()
+                    .accessibility_label(format!("Edit {name}"))
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .gap_2()
+                            .child(dot(is_current, cx))
+                            .child(div().min_w_0().truncate().child(name.clone()))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_color(quiet)
+                                    .children(place.as_ref().map(|place| format!("of {place}"))),
+                            )
+                            .child(Icon::new(Icons::Pencil)),
+                    )
+                    .on_click(open(environment))
+            });
+            let empty = "There are no environments yet. One holds the values that change between servers, such as an address or a token.";
+            dialog.title("Environments").w(px(420.)).child(
+                v_flex()
+                    .gap_3()
+                    .children(edits.is_empty().then(|| div().text_color(quiet).child(empty)))
+                    .child(
+                        v_flex()
+                            .id("environments")
+                            .max_h(px(320.))
+                            .overflow_y_scroll()
+                            .children(rows.collect::<Vec<_>>()),
+                    )
+                    .child(
+                        h_flex().child(
+                            Button::new("new-environment")
+                                .h(CONTROL)
+                                .outline()
+                                .icon(IconName::Plus)
+                                .label("New environment")
+                                .on_click(open(&new)),
+                        ),
+                    ),
+            )
+        });
+    }
+
+    /// The files of these environments: the name, and the collection if it isn't of the whole project
+    fn edits(
+        &self,
+        opened: &Opened,
+        names: &[String],
+    ) -> Vec<(String, Option<String>, Environment)> {
         let id = self.selected.as_deref().unwrap_or_default();
         // One of the collection and one of the project can have the same name, and both are in use then
         let files = names.iter().flat_map(|name| {
@@ -102,13 +177,10 @@ impl Main {
                             .iter()
                             .find(|collection| collection.path == around)
                     });
-                    let label = match around {
-                        Some(collection) => format!("Edit {name} of {}…", collection.name),
-                        None => format!("Edit {name}…"),
-                    };
                     let text = root.files.get(&path).cloned().unwrap_or_default();
                     (
-                        label,
+                        name.clone(),
+                        around.map(|collection| collection.name.clone()),
                         Environment {
                             root: root.key.clone(),
                             file: Some((path, text)),
@@ -120,15 +192,7 @@ impl Main {
     }
 
     /// At the bottom of the list, for all environments and not only the one in use
-    pub(super) fn environments_button(
-        &self,
-        opened: &Opened,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let names = opened.environments(self.selected.as_deref().unwrap_or_default());
-        let mut edits = self.edits(opened, &names);
-        edits.push(("New Environment…".into(), self.new_environment()));
-        let main = cx.entity().downgrade();
+    pub(super) fn environments_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         div()
             .flex_none()
             .p_1()
@@ -147,22 +211,9 @@ impl Main {
                             .child(div().flex_1().child("Environments"))
                             .child(IconName::ChevronRight),
                     )
-                    .dropdown_menu(move |menu, _, _| {
-                        edits
-                            .iter()
-                            .cloned()
-                            .fold(menu, |menu, (label, environment)| {
-                                let main = main.clone();
-                                menu.item(PopupMenuItem::new(label).on_click(
-                                    move |_, window, cx| {
-                                        main.update(cx, |main, cx| {
-                                            main.edit_environment(environment.clone(), window, cx)
-                                        })
-                                        .ok();
-                                    },
-                                ))
-                            })
-                    }),
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.edit_environments(&EditEnvironments, window, cx)
+                    })),
             )
     }
 

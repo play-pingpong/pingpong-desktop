@@ -23,6 +23,7 @@ It is at its very beginning, and there is no download yet.
 - Make test suites, which the PingPong command line can run too
 - Bring collections from Postman, and make one from an OpenAPI or Swagger description. You see what comes in and where it sends requests before anything is added.
 - Move a collection from one project to another
+- Export a project as a zip file, and import one, also from the web app
 - Look back at what you sent from a project and what came back, and send it again. The history stays on your Mac and never gets into the project. You can switch it off or clear it in the settings.
 - Keep several requests open in tabs
 - Press ⇧⌘P to find a request by its name or address, and everything else you can do
@@ -52,7 +53,7 @@ mise install
 | `just open` | Builds it and opens it |
 | `just clean` | Deletes everything that was built |
 
-The window is made with [GPUI](https://gpui.rs) and [GPUI Kit](https://gpui-kit.com). `src/project.rs` reads folders, sends requests and saves them, `src/space.rs` knows where everything is on the disk, `src/draft.rs` what can be edited, `src/history.rs` keeps what was sent, `src/import.rs` reads files of other tools, `src/run.rs` runs collections, and `src/vault.rs` keeps secret values in the keychain. None of them knows anything about the window in `src/window.rs` and its form in `src/form.rs`. The files call a project with several collections a workspace, because other tools do. The app never shows that word.
+The window is made with [GPUI](https://gpui.rs) and [GPUI Kit](https://gpui-kit.com). `src/project.rs` reads folders, sends requests and saves them, `src/space.rs` knows where everything is on the disk, `src/draft.rs` what can be edited, `src/history.rs` keeps what was sent, `src/import.rs` reads files of other tools, `src/run.rs` runs collections, `src/transfer.rs` reads and writes projects as zip files, and `src/vault.rs` keeps secret values in the keychain. None of them knows anything about the window in `src/window.rs` and its form in `src/form.rs`. The files call a project with several collections a workspace, because other tools do. The app never shows that word.
 
 With `--features driver` and `GPUI_KIT_DRIVER=stdin`, the app takes commands such as `click label:Send` and `screenshot window.png`. Never give anyone an app that was built with it, because any program could then control it.
 
