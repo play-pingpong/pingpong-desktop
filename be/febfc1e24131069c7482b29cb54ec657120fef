@@ -1,0 +1,14 @@
+.gitignore
+  h_95aea6b4aa8772 253-255
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "befebfc1e24131069c7482b29cb54ec657120fef",
+  "prompts": {},
+  "humans": {
+    "h_95aea6b4aa8772": {
+      "author": "Devendra Pratap <dps.manit@gmail.com>"
+    }
+  }
+}
