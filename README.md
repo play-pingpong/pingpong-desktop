@@ -4,7 +4,7 @@
 
 The PingPong desktop app opens the project folder on your disk and sends its requests, with the same engine as the [command line](https://github.com/play-pingpong/pingpong-cli).
 
-It is at its very beginning, and there is no download yet.
+It is a beta: you can work with it every day, and some things are still missing. **[Download it for Mac](https://www.playpingpong.app/downloads)**, for macOS 13 or newer and a Mac with an Apple chip. If something goes wrong, [tell us](https://github.com/play-pingpong/pingpong-desktop/issues).
 
 ## What works
 
@@ -62,19 +62,23 @@ With `--features driver` and `GPUI_KIT_DRIVER=stdin`, the app takes commands suc
 
 ### A download for other people
 
-Once, sign in for Apple's check. Make a password for it at [account.apple.com](https://account.apple.com) under **App-Specific Passwords**. This asks for your Apple ID, your team and that password, and keeps them in your keychain:
-
-```bash
-xcrun notarytool store-credentials pingpong
-```
-
-Then, for each version:
-
-1. Set `version` in `Cargo.toml`, and merge that.
-2. Run `just release` on `trunk`. It makes `dist/PingPong.dmg`, signed and checked by Apple. It publishes nothing.
-3. Open it on a Mac that has never seen PingPong.
-4. Make a release `v0.1.0` on GitHub with this file.
+1. Set `version` in `Cargo.toml`, write what is new in `CHANGELOG.md`, and merge that.
+2. Start the workflow [Release](https://github.com/play-pingpong/pingpong-desktop/actions/workflows/release.yml) on `trunk`. It signs the app, lets Apple check it, and puts `PingPong.dmg` in a draft on the releases page.
+3. Open that file on a Mac that has never seen PingPong.
+4. Publish the draft. The button on the website always takes the file from the latest release, so don't mark it as a pre-release.
 5. Set the version in `public/desktop.json` of the website. Every app with an older one then says that a new one is there.
+
+The workflow needs these secrets in the [environment](https://github.com/play-pingpong/pingpong-desktop/settings/environments) `release`, which only `trunk` can use:
+
+| Secret | What it is |
+|---|---|
+| `APPLE_CERTIFICATE` | The certificate **Developer ID Application** with its key, exported from Keychain Access as a `.p12` file and written as base64 |
+| `APPLE_CERTIFICATE_PASSWORD` | The password you gave that file |
+| `APPLE_ID` | The Apple ID of the developer account |
+| `APPLE_TEAM_ID` | Its team |
+| `APPLE_APP_PASSWORD` | A password from [account.apple.com](https://account.apple.com), under **App-Specific Passwords** |
+
+`just release` does the same on your own Mac, and publishes nothing. For that, save the sign-in once with `xcrun notarytool store-credentials pingpong`.
 
 ## License
 
