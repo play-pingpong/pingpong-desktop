@@ -14,7 +14,7 @@ use gpui_kit::component::{
 use gpui_kit::*;
 
 use super::library::Act;
-use super::{Main, NewRequest, OpenFolder, SearchAll, method_label};
+use super::{List, Main, NewRequest, OpenFolder, Preferences, SearchAll, method_label};
 use crate::project::{Kind, Node, Opened, method_and_url};
 
 pub const HEIGHT: f32 = 52.;
@@ -40,7 +40,8 @@ struct Entry {
 
 impl Main {
     pub(super) fn bar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let divider = || div().mx_1().h(px(20.)).w_px().bg(cx.theme().border);
+        let border = cx.theme().border;
+        let divider = || div().mx_1().h(px(20.)).w_px().bg(border);
         let quiet = cx.theme().muted_foreground;
         let left = h_flex()
             .min_w_0()
@@ -74,7 +75,18 @@ impl Main {
                     .pr_3()
                     .gap_2()
                     .child(search)
-                    .children(environment),
+                    .children(environment)
+                    .child(divider())
+                    .child(
+                        Button::new("settings")
+                            .ghost()
+                            .icon(IconName::Settings)
+                            .tooltip_with_action("Settings", &Preferences, None)
+                            .accessibility_label("Settings")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.settings(&Preferences, window, cx)
+                            })),
+                    ),
             )
     }
 
@@ -159,6 +171,16 @@ impl Main {
                 }),
             ),
         ];
+        commands.push(command(
+            "Settings".into(),
+            Icons::Settings,
+            Box::new(|main, window, cx| main.settings(&Preferences, window, cx)),
+        ));
+        commands.push(command(
+            "Show the history".into(),
+            Icons::Clock,
+            Box::new(|main, window, cx| main.show_list(List::History, window, cx)),
+        ));
         let current = self.environment();
         let names = self
             .opened

@@ -545,6 +545,14 @@ impl Session {
 }
 
 impl Answer {
+    pub fn with(result: StepResult, incoming: Incoming) -> Self {
+        Answer {
+            result,
+            shown: show(&incoming),
+            incoming: Some(incoming),
+        }
+    }
+
     pub fn without(id: &str, problem: String) -> Self {
         let result = StepResult {
             request: id.into(),

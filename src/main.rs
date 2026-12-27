@@ -1,5 +1,6 @@
 mod draft;
 mod form;
+mod history;
 mod json;
 mod project;
 mod space;
@@ -15,7 +16,9 @@ use gpui_kit::component::{Theme, ThemeRegistry};
 use gpui_kit::*;
 
 use space::Store;
-use window::{Main, NewProject, NewRequest, OpenFolder, SaveAnswer, SaveRequest, SearchAll, Send};
+use window::{
+    Main, NewProject, NewRequest, OpenFolder, Preferences, SaveAnswer, SaveRequest, SearchAll, Send,
+};
 
 actions!(
     pingpong,
@@ -32,7 +35,7 @@ actions!(
     ]
 );
 
-gpui_kit::assets::icon_assets!(MoreIcons, [Layers, Lock, LockOpen]);
+gpui_kit::assets::icon_assets!(MoreIcons, [Clock, Layers, Lock, LockOpen]);
 
 /// The icons of the components, and those that only this app needs
 struct Icons;
@@ -132,10 +135,13 @@ fn add_menus(cx: &mut App) {
         KeyBinding::new("cmd-s", SaveRequest, None),
         KeyBinding::new("cmd-enter", Send, None),
         KeyBinding::new("cmd-shift-s", SaveAnswer, None),
+        KeyBinding::new("cmd-,", Preferences, None),
         KeyBinding::new("cmd-shift-p", SearchAll, None),
     ]);
     cx.set_menus([
         Menu::new("PingPong").items([
+            MenuItem::action("Settings…", Preferences),
+            MenuItem::separator(),
             MenuItem::os_submenu("Services", SystemMenuType::Services),
             MenuItem::separator(),
             MenuItem::action("Hide PingPong", Hide),

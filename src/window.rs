@@ -1,6 +1,8 @@
 pub mod bar;
 mod environment;
+mod history;
 mod library;
+mod settings;
 mod start;
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
@@ -11,15 +13,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::component::button::*;
-use gpui_kit::component::input::EditorState;
+use gpui_kit::component::input::{EditorState, Input, InputEvent, InputState};
 use gpui_kit::component::list::ListItem;
 use gpui_kit::component::resizable::{h_resizable, resizable_panel};
 use gpui_kit::component::tab::TabBar;
-use gpui_kit::component::tag::Tag;
 use gpui_kit::component::tree::{TreeEvent, TreeItem, TreeState, tree};
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, IconName, Sizable as _, StyledExt as _, Theme, h_flex,
-    v_flex,
+    ActiveTheme as _, Disableable as _, IconName, Sizable as _, StyledExt as _, h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -28,7 +28,8 @@ use serde_json::Value;
 
 use crate::draft::Draft;
 use crate::form::{Form, FormEvent, editor};
-use crate::project::{Answer, HOME, Kind, Node, Opened, Session, is_draft, size};
+use crate::history::{Past, Sent};
+use crate::project::{Answer, HOME, Kind, Node, Opened, Session, is_draft, method_and_url, size};
 use crate::space::{State, Store};
 use library::Job;
 
@@ -41,9 +42,17 @@ actions!(
         SaveRequest,
         Send,
         SaveAnswer,
-        SearchAll
+        SearchAll,
+        Preferences
     ]
 );
+
+/// What the side shows
+#[derive(Clone, Copy, PartialEq)]
+pub enum List {
+    Collections,
+    History,
+}
 
 const TABS: [&str; 3] = ["Body", "Headers", "Checks"];
 
@@ -78,6 +87,14 @@ pub struct Main {
     answers: HashMap<SharedString, Answer>,
     sending: HashSet<SharedString>,
     tab: usize,
+    list: List,
+    /// Narrows the list down
+    filter: Entity<InputState>,
+    /// What was sent from this project, the newest first
+    history: Vec<Past>,
+    /// The one from the history that is shown instead of the selected request
+    past: Option<u64>,
+    past_file: Entity<EditorState>,
     form: Entity<Form>,
     /// Edits that aren't in their files yet
     unsaved: BTreeMap<SharedString, Draft>,
@@ -113,7 +130,18 @@ impl Main {
     ) -> Self {
         let tree = cx.new(|cx| TreeState::new(cx));
         let form = cx.new(|cx| Form::new(window, cx));
+        let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Search collections"));
         let subscriptions = vec![
+            cx.subscribe_in(
+                &filter,
+                window,
+                |this, _, event: &InputEvent, window, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        this.fill_tree(window, cx);
+                        cx.notify();
+                    }
+                },
+            ),
             cx.subscribe_in(&form, window, |this, _, event, window, cx| match event {
                 FormEvent::Changed => this.edited(window, cx),
                 FormEvent::Send => this.send(&Send, window, cx),
@@ -142,8 +170,8 @@ impl Main {
                     this.read_again(window, cx);
                 }
             }),
-            cx.observe_window_appearance(window, |_, window, cx| {
-                Theme::sync_system_appearance(Some(window), cx)
+            cx.observe_window_appearance(window, |this, window, cx| {
+                settings::apply(&this.state.settings, window, cx)
             }),
         ];
         let mut this = Main {
@@ -162,6 +190,11 @@ impl Main {
             answers: HashMap::new(),
             sending: HashSet::new(),
             tab: 0,
+            list: List::Collections,
+            filter,
+            history: Vec::new(),
+            past: None,
+            past_file: cx.new(|cx| EditorState::new(window, cx).language("yaml")),
             form,
             unsaved: BTreeMap::new(),
             saving: None,
@@ -178,6 +211,7 @@ impl Main {
             focus: cx.focus_handle(),
             _subscriptions: subscriptions,
         };
+        settings::apply(&this.state.settings, window, cx);
         this.focus.focus(window, cx);
         this.enter(window, cx);
         this.notice = problem.map(Into::into);
@@ -359,44 +393,53 @@ impl Main {
             return self.show_file(window, cx);
         }
         let mut methods = HashMap::new();
-        let items: Vec<_> = nodes
-            .iter()
-            .map(|node| self.item(node, &mut methods))
-            .collect();
+        list_methods(&nodes, &mut methods);
         self.nodes = nodes;
         self.methods = Rc::new(methods);
         self.selected = self
             .selected
             .take()
             .filter(|id| self.methods.contains_key(id));
+        self.fill_tree(window, cx);
+        self.show_file(window, cx);
+    }
+
+    /// Puts the requests that match the search into the list
+    fn fill_tree(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        let words = match self.list {
+            List::Collections => self.filter.read(cx).value().trim().to_lowercase(),
+            List::History => String::new(),
+        };
+        let nodes = self.nodes.iter();
+        let items: Vec<_> = nodes.filter_map(|node| self.item(node, &words)).collect();
         let selected = self.selected.clone();
         self.tree.update(cx, |tree, cx| {
             tree.set_items(items, cx);
             let index = selected.and_then(|id| tree.index_of(&id));
             tree.set_selected_index(index, cx);
         });
-        self.show_file(window, cx);
     }
 
-    fn item(&self, node: &Node, methods: &mut HashMap<SharedString, Option<String>>) -> TreeItem {
+    /// A folder is there with everything in it when its own name matches
+    fn item(&self, node: &Node, words: &str) -> Option<TreeItem> {
         let id = SharedString::from(node.id.clone());
         let item = TreeItem::new(id.clone(), node.name.clone());
-        match &node.kind {
-            Kind::Folder(nodes) => {
-                let is_open = !self.closed.contains(&id);
-                item.folder(true)
-                    .expanded(is_open)
-                    .children(nodes.iter().map(|node| self.item(node, methods)))
-            }
-            Kind::Request { method } => {
-                methods.insert(id, Some(method.clone()));
-                item
-            }
-            Kind::Broken => {
-                methods.insert(id, None);
-                item
-            }
-        }
+        let is_found = node.name.to_lowercase().contains(words);
+        let Kind::Folder(nodes) = &node.kind else {
+            let opened = self.opened.as_ref();
+            let request = opened.and_then(|opened| opened.request(&node.id));
+            let url = request.map(|request| method_and_url(request).1);
+            let is_found = is_found || url.is_some_and(|url| url.to_lowercase().contains(words));
+            return is_found.then_some(item);
+        };
+        let inside = if is_found { "" } else { words };
+        let inside: Vec<_> = nodes
+            .iter()
+            .filter_map(|node| self.item(node, inside))
+            .collect();
+        let is_open = !words.is_empty() || !self.closed.contains(&id);
+        (is_found || !inside.is_empty())
+            .then(|| item.folder(true).expanded(is_open).children(inside))
     }
 
     /// Shows the file, and its request in the form unless somebody is still editing it
@@ -433,7 +476,7 @@ impl Main {
     }
 
     fn show_answer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let answer = self.selected.as_ref().and_then(|id| self.answers.get(id));
+        let answer = self.answer();
         let (text, is_json) = answer
             .map(|answer| (answer.shown.text.clone(), answer.shown.is_json))
             .unwrap_or_default();
@@ -448,6 +491,13 @@ impl Main {
     fn select(&mut self, id: SharedString, window: &mut Window, cx: &mut Context<Self>) {
         if !self.methods.contains_key(&id) {
             return;
+        }
+        self.show_list(List::Collections, window, cx);
+        // One that the search hides couldn't be shown in the list
+        if self.tree.read(cx).index_of(&id).is_none() && !self.filter.read(cx).value().is_empty() {
+            self.filter
+                .update(cx, |filter, cx| filter.set_value("", window, cx));
+            self.fill_tree(window, cx);
         }
         self.tree.update(cx, |tree, cx| {
             tree.reveal_item(&id, ScrollStrategy::Nearest, cx);
@@ -477,13 +527,25 @@ impl Main {
     }
 
     fn send(&mut self, _: &Send, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(id) = self.selected.clone() else {
-            return;
-        };
+        if self.past.is_some() {
+            return self.open_past(true, window, cx);
+        }
+        if let Some(id) = self.selected.clone() {
+            self.send_with(id, self.environment(), window, cx);
+        }
+    }
+
+    fn send_with(
+        &mut self,
+        id: SharedString,
+        environment: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.stuck.contains_key(&id) || !self.sending.insert(id.clone()) {
             return;
         }
-        self.waiting.push((id, self.environment()));
+        self.waiting.push((id, environment));
         // Sends it when there is nothing to save, or as soon as it is saved
         self.save(window, cx);
         cx.notify();
@@ -501,21 +563,38 @@ impl Main {
         };
         let (space, version) = (self.space().clone(), self.version);
         let secrets = self.secrets(&id, environment.as_deref(), cx);
+        let history = self.state.settings.saves_history.then(|| space.history());
         let answer = {
             let (id, session) = (id.clone(), session.clone());
             cx.background_executor().spawn(async move {
                 let secrets = secrets.await;
                 // What is sent is what is in the file now
                 let opened = space.open();
+                let sent = opened.request(&id).map(|request| {
+                    let (method, url) = method_and_url(request);
+                    Sent {
+                        request: id.to_string(),
+                        name: request.info.name.clone().unwrap_or_default(),
+                        method,
+                        url,
+                        environment: environment.clone(),
+                        text: opened.text(&id).cloned().unwrap_or_default(),
+                    }
+                });
                 let answer = match secrets {
                     Ok(secrets) => opened.send(&id, environment, &secrets, &session),
                     Err(problem) => Answer::without(&id, problem),
                 };
-                (opened, answer)
+                // Sending is what matters, so a full disk only means that it isn't in the history
+                let past = history.zip(sent).and_then(|(folder, sent)| {
+                    let past = Past::new(sent, &answer)?;
+                    past.save(&folder).ok().map(|()| past)
+                });
+                (opened, answer, past)
             })
         };
         cx.spawn_in(window, async move |this, cx| {
-            let (opened, answer) = answer.await;
+            let (opened, answer, past) = answer.await;
             this.update_in(cx, |this, window, cx| {
                 if !this.is_open(&session) {
                     return;
@@ -524,16 +603,22 @@ impl Main {
                 let id = this.moved.get(&id).cloned().unwrap_or(id);
                 this.sending.remove(&id);
                 this.is_first = false;
-                this.tab = if answer.result.outcome == Outcome::Failed {
-                    2
-                } else {
-                    0
-                };
+                if let Some(past) = past {
+                    this.history.insert(0, past);
+                    this.trim_history();
+                }
+                if this.past.is_none() {
+                    this.tab = if answer.result.outcome == Outcome::Failed {
+                        2
+                    } else {
+                        0
+                    };
+                }
                 this.answers.insert(id.clone(), answer);
                 if this.version == version {
                     this.show(opened, window, cx);
                 }
-                if this.selected.as_ref() == Some(&id) {
+                if this.shown().as_ref() == Some(&id) {
                     this.show_answer(window, cx);
                 }
                 cx.notify();
@@ -545,7 +630,7 @@ impl Main {
     }
 
     fn answer(&self) -> Option<&Answer> {
-        self.answers.get(self.selected.as_ref()?)
+        self.answers.get(&self.shown()?)
     }
 
     fn save_answer(&mut self, _: &SaveAnswer, window: &mut Window, cx: &mut Context<Self>) {
@@ -590,6 +675,7 @@ impl Main {
                 )
         });
         let problems: Vec<_> = problems.collect();
+        let is_history = self.list == List::History;
         v_flex()
             .size_full()
             .bg(cx.theme().sidebar)
@@ -597,14 +683,47 @@ impl Main {
                 h_flex()
                     .h(px(40.))
                     .flex_none()
-                    .pl_3()
-                    .pr_2()
-                    .child(div().flex_1().font_semibold().child("Collections"))
-                    .child(library::plus("new-request").on_click(cx.listener(
-                        |this, _, window, cx| this.new_request(&NewRequest, window, cx),
-                    ))),
+                    .items_end()
+                    .px_2()
+                    .border_b_1()
+                    .border_color(cx.theme().border)
+                    .child(
+                        TabBar::new("lists")
+                            .underline()
+                            .selected_index(self.list as usize)
+                            .on_click(cx.listener(|this, index: &usize, window, cx| {
+                                let list = [List::Collections, List::History][*index];
+                                this.show_list(list, window, cx)
+                            }))
+                            .children(["Collections", "History"]),
+                    ),
             )
             .child(
+                h_flex()
+                    .flex_none()
+                    .gap_1()
+                    .p_2()
+                    .child(
+                        Input::new(&self.filter)
+                            .small()
+                            .prefix(IconName::Search)
+                            .cleanable(true)
+                            .aria_label(if is_history {
+                                "Search history"
+                            } else {
+                                "Search collections"
+                            })
+                            .flex_1(),
+                    )
+                    .children((!is_history).then(|| {
+                        library::plus("new-request").on_click(cx.listener(|this, _, window, cx| {
+                            this.new_request(&NewRequest, window, cx)
+                        }))
+                    })),
+            )
+            .child(if is_history {
+                div().flex_1().min_h_0().child(self.history_list(cx))
+            } else {
                 div().flex_1().min_h_0().px_1().child(
                     tree(&self.tree, move |index, entry, _, _, cx| {
                         let item = entry.item();
@@ -651,9 +770,9 @@ impl Main {
                         let item = entry.item();
                         Self::row_menu(&main, &item.id, &item.label, menu, window, cx)
                     }),
-                ),
-            )
-            .when(has_problems, |sidebar| {
+                )
+            })
+            .when(has_problems && !is_history, |sidebar| {
                 sidebar.child(
                     v_flex()
                         .id("problems")
@@ -732,18 +851,7 @@ impl Main {
                 )
                 .into_any_element()
         };
-        v_flex().size_full().child(bar).child(
-            div().flex_1().min_h_0().child(
-                h_resizable("request-and-response")
-                    .child(
-                        resizable_panel()
-                            .size(px(500.))
-                            .size_range(px(300.)..px(900.))
-                            .child(request),
-                    )
-                    .child(resizable_panel().child(self.response(id, cx))),
-            ),
-        )
+        beside(bar, request, self.response(id, cx).into_any_element())
     }
 
     /// Asks what happens with changes that could not be saved
@@ -812,11 +920,7 @@ impl Main {
         let failed = checks.iter().filter(|check| !check.passed).count();
         let facts = answer.incoming.as_ref().map(|incoming| {
             let status = format!("{} {}", incoming.status, incoming.status_text);
-            let tag = match incoming.status {
-                0..300 => Tag::success(),
-                300..400 => Tag::warning(),
-                _ => Tag::danger(),
-            };
+            let tag = history::status_tag(incoming.status);
             h_flex()
                 .gap_3()
                 .text_color(cx.theme().muted_foreground)
@@ -826,6 +930,12 @@ impl Main {
         });
         let content = match self.tab {
             1 => headers(answer, cx).into_any_element(),
+            2 if self.past.is_some() => div()
+                .px_3()
+                .py_2()
+                .text_color(cx.theme().muted_foreground)
+                .child("The history doesn't keep checks. Send the request again to see them.")
+                .into_any_element(),
             2 => list_of_checks(checks, cx).into_any_element(),
             _ => v_flex()
                 .size_full()
@@ -929,6 +1039,7 @@ impl Render for Main {
             .on_action(cx.listener(Self::send))
             .on_action(cx.listener(Self::save_answer))
             .on_action(cx.listener(Self::search))
+            .on_action(cx.listener(Self::settings))
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .text_size(cx.theme().font_size)
@@ -944,10 +1055,12 @@ impl Render for Main {
                 // Only for the blink of an eye
                 None => div().flex_1().into_any_element(),
                 Some(opened) => {
-                    let content = match self.selected.clone() {
-                        Some(id) if self.is_first => self.start(&id, cx).into_any_element(),
-                        Some(id) => self.request(&opened, &id, cx).into_any_element(),
-                        None => v_flex()
+                    let past = self.past_view(cx);
+                    let content = match (past, self.selected.clone()) {
+                        (Some(past), _) => past,
+                        (_, Some(id)) if self.is_first => self.start(&id, cx).into_any_element(),
+                        (_, Some(id)) => self.request(&opened, &id, cx).into_any_element(),
+                        (_, None) => v_flex()
                             .size_full()
                             .items_center()
                             .justify_center()
@@ -971,6 +1084,36 @@ impl Render for Main {
                         .into_any_element()
                 }
             })
+    }
+}
+
+fn beside(bar: impl IntoElement, request: AnyElement, response: AnyElement) -> impl IntoElement {
+    v_flex().size_full().child(bar).child(
+        div().flex_1().min_h_0().child(
+            h_resizable("request-and-response")
+                .child(
+                    resizable_panel()
+                        .size(px(500.))
+                        .size_range(px(300.)..px(900.))
+                        .child(request),
+                )
+                .child(resizable_panel().child(response)),
+        ),
+    )
+}
+
+/// The method of each request. One that can't be read has none.
+fn list_methods(nodes: &[Node], methods: &mut HashMap<SharedString, Option<String>>) {
+    for Node { id, kind, .. } in nodes {
+        let method = match kind {
+            Kind::Folder(inside) => {
+                list_methods(inside, methods);
+                continue;
+            }
+            Kind::Request { method } => Some(method.clone()),
+            Kind::Broken => None,
+        };
+        methods.insert(id.clone().into(), method);
     }
 }
 
@@ -1770,5 +1913,84 @@ mod tests {
         test.write("Work");
         test.confirm();
         assert_eq!(test.project(), "Work");
+    }
+
+    #[gpui_kit::test]
+    fn keeps_a_history(cx: &mut TestAppContext) {
+        let (address, asked) = serve(|_| ("application/json", b"{\"a\":1}".to_vec()));
+        let mut test = Newcomer::new(app(), cx);
+        test.write(&format!("{address}/one"));
+        test.press("enter");
+        test.write("/two");
+        test.press("enter");
+        let mut test = Newcomer::new(test.app, cx);
+        let main = test.main.clone();
+        test.act(|window, cx| {
+            main.update(cx, |main, cx| main.show_list(List::History, window, cx))
+        });
+        let past = |test: &Newcomer| {
+            test.main.read_with(test.cx, |main, _| {
+                let list = main.history.iter();
+                list.map(|past| (past.id, past.url.clone()))
+                    .collect::<Vec<_>>()
+            })
+        };
+        let list = past(&test);
+        assert_eq!(list.len(), 2);
+        assert!(list[0].1.ends_with("/one/two") && list[1].1.ends_with("/one"));
+
+        // It is shown as it was, and a copy is made because the request is another one now
+        test.act(|window, cx| window.click(("past", list[1].0), cx));
+        test.main.read_with(test.cx, |main, cx| {
+            assert_eq!(&*main.body.read(cx).value(), "{\n  \"a\": 1\n}");
+        });
+        test.press("cmd-enter");
+        assert!(asked.lock().unwrap()[2].starts_with("GET /one "));
+        test.main.read_with(test.cx, |main, _| {
+            assert!(main.past.is_none() && main.list == List::Collections);
+            assert_eq!((main.nodes.len(), main.history.len()), (2, 3));
+        });
+
+        // The settings stay, and nothing is written when it is off
+        let main = test.main.clone();
+        test.act(|window, cx| {
+            main.update(cx, |main, cx| {
+                main.clear_history(cx);
+                main.set(|settings| settings.saves_history = false, window, cx)
+            })
+        });
+        test.press("cmd-enter");
+        assert_eq!(asked.lock().unwrap().len(), 4);
+        let test = Newcomer::new(test.app, cx);
+        assert!(past(&test).is_empty());
+        assert!(
+            !test
+                .main
+                .read_with(test.cx, |main, _| main.state.settings.saves_history)
+        );
+    }
+
+    #[gpui_kit::test]
+    fn narrows_the_list_down(cx: &mut TestAppContext) {
+        let folder = TestFolder::new(&[
+            COLLECTION,
+            ("a.yml", REQUEST),
+            ("sub/b.yml", &REQUEST.replace("name: A", "name: B")),
+        ]);
+        let mut test = Newcomer::new(app(), cx);
+        test.accept(folder.0.clone());
+        let filter = test.main.read_with(test.cx, |main, _| main.filter.clone());
+        let is_there = |test: &Newcomer, path: &str| {
+            test.main.read_with(test.cx, |main, cx| {
+                main.tree.read(cx).index_of(&id(path)).is_some()
+            })
+        };
+        test.act(|window, cx| filter.update(cx, |filter, cx| filter.focus(window, cx)));
+        test.write("sub");
+        assert!(is_there(&test, "sub/b.yml") && !is_there(&test, "a.yml"));
+        // What is chosen somewhere else is shown again
+        let main = test.main.clone();
+        test.act(|window, cx| main.update(cx, |main, cx| main.select(id("a.yml"), window, cx)));
+        assert!(is_there(&test, "sub/b.yml") && is_there(&test, "a.yml"));
     }
 }
