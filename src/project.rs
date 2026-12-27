@@ -5,11 +5,12 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use pingpong_core::{
     Certificates, Client, Cookies, Environment, Files, Found, Incoming, Options, Outgoing, Payload,
-    Request, Result, Run, StepResult, Tokens, WorkspaceCollection, read, read_file, read_folder,
-    read_project, read_workspace, request_paths, response_value,
+    Request, Result, Run, StepResult, Tokens, WorkspaceCollection, change_file, read, read_file,
+    read_folder, read_project, read_workspace, request_paths, response_value, write_file,
 };
 use serde_json::{Map, Value};
 
+use crate::draft::Draft;
 use crate::json;
 
 const USER_AGENT: &str = concat!("pingpong-desktop/", env!("CARGO_PKG_VERSION"));
@@ -185,6 +186,30 @@ impl Opened {
     pub fn path(&self, id: &str) -> Option<String> {
         let (collection, path) = self.find(id)?;
         Some(join(&collection.path, &path))
+    }
+
+    /// What can be edited of a request that can be read
+    pub fn draft(&self, id: &str) -> Option<Draft> {
+        self.request(id)?;
+        let mut draft = None;
+        change_file(self.files.get(&self.path(id)?)?, |file| {
+            draft = Some(Draft::read(file))
+        })
+        .ok()?;
+        draft
+    }
+
+    /// Saves the changes of a request in its file. False when something else changed the file since it was read, or
+    /// took it away. Nothing is written then.
+    pub fn save(&self, id: &str, draft: &Draft) -> Result<bool> {
+        let gone = || "The file is not there any more".to_string();
+        let path = self.path(id).ok_or_else(gone)?;
+        let before = self.files.get(&path).ok_or_else(gone)?;
+        let text = change_file(before, |file| draft.write(file))?;
+        if text == *before {
+            return Ok(true);
+        }
+        write_file(&self.folder, &path, before, &text)
     }
 
     /// Why a request can't be read
