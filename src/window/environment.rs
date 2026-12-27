@@ -28,9 +28,9 @@ impl Main {
     pub(super) fn environment_picker(
         &self,
         opened: &Opened,
-        id: &str,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        let id = self.selected.as_deref().unwrap_or_default();
         let names = opened.environments(id);
         let current = self.environment();
         let main = cx.entity().downgrade();
@@ -62,18 +62,20 @@ impl Main {
                 })
         });
         let files: Vec<_> = files.collect();
-        let root = id
-            .split('|')
-            .next()
-            .filter(|_| !is_draft(id))
-            .unwrap_or(HOME);
-        let new = Environment {
-            root: root.into(),
-            file: None,
+        let new = self.new_environment();
+        let color = match current {
+            Some(_) => cx.theme().success_foreground,
+            None => cx.theme().muted_foreground,
         };
         Button::new("environment")
-            .outline()
-            .label(current.clone().unwrap_or_else(|| NONE.into()))
+            .ghost()
+            .child(div().size_2().flex_none().rounded_full().bg(color))
+            .child(
+                div()
+                    .max_w(px(160.))
+                    .truncate()
+                    .child(current.clone().unwrap_or_else(|| NONE.into())),
+            )
             .accessibility_label(format!(
                 "Environment {}",
                 current.as_deref().unwrap_or("none")
@@ -107,6 +109,16 @@ impl Main {
                     }))
                 })
             })
+    }
+
+    /// Where a new environment goes: into the project, or into the added folder of the selected request
+    pub(super) fn new_environment(&self) -> Environment {
+        let id = self.selected.as_deref().filter(|id| !is_draft(id));
+        let root = id.and_then(|id| id.split('|').next()).unwrap_or(HOME);
+        Environment {
+            root: root.into(),
+            file: None,
+        }
     }
 
     pub(super) fn choose_environment(&mut self, name: Option<String>, cx: &mut Context<Self>) {

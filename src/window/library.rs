@@ -17,16 +17,18 @@ use super::{Main, NewRequest, OpenFolder, SaveRequest};
 use crate::project::{HOME, Kind, Node, Opened, Session, is_draft, join, name_of, short};
 use crate::space::{self, Found, Link, Space, State, Store, Target, look_at};
 
-type Act = Box<dyn Fn(&mut Main, &mut Window, &mut Context<Main>)>;
+pub type Act = Box<dyn Fn(&mut Main, &mut Window, &mut Context<Main>)>;
 type Work = Box<dyn FnOnce(&Opened) -> Result<Option<String>, String> + std::marker::Send>;
 
 /// Something that changes files. It runs between two saves, so it always knows what is in them. It returns the
 /// request to show afterwards.
 pub struct Job {
-    work: Work,
+    pub work: Work,
     /// The request that gets another id by it
-    moves: Option<SharedString>,
-    is_new: bool,
+    pub moves: Option<SharedString>,
+    pub is_new: bool,
+    /// Sends the request afterwards, with this environment
+    pub sends: Option<Option<String>>,
 }
 
 /// How something gets into the Trash. Tests don't fill the real one.
@@ -75,10 +77,12 @@ impl Main {
         self.moved.clear();
         self.closed.clear();
         self.nodes.clear();
+        self.past = None;
         self.selected = None;
         self.target = None;
         self.is_working = false;
         self.version += 1;
+        self.read_history(window, cx);
         let space = self.space().clone();
         self.remember();
         let read = cx.background_executor().spawn(async move { space.open() });
@@ -131,6 +135,7 @@ impl Main {
             work: Box::new(work),
             moves,
             is_new,
+            sends: None,
         });
         self.save(window, cx);
     }
@@ -148,6 +153,7 @@ impl Main {
                 work,
                 moves,
                 is_new,
+                sends,
             },
         ) = (self.space().clone(), job);
         let done = cx
@@ -166,13 +172,20 @@ impl Main {
                 }
                 this.take_over(opened, window, cx);
                 match done {
-                    Ok(Some(id)) => this.select(id.into(), window, cx),
+                    Ok(Some(id)) => {
+                        let id = SharedString::from(id);
+                        this.select(id.clone(), window, cx);
+                        if let Some(environment) = sends {
+                            this.send_with(id, environment, window, cx);
+                        }
+                    }
                     // Something to type in is always there
                     Ok(None) if this.selected.is_none() => {
                         this.jobs.push_back(Job {
                             work: Box::new(|opened| space::new_request(opened).map(Some)),
                             moves: None,
                             is_new: false,
+                            sends: None,
                         });
                     }
                     Ok(None) => {}
@@ -445,7 +458,7 @@ impl Main {
 
     fn ask_trash(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let name = self.space().name.clone();
-        let text = "Its collections, environments and unsaved requests go with it. The values of its secret variables are deleted.";
+        let text = "Its collections, environments, history and unsaved requests go with it. The values of its secret variables are deleted.";
         self.confirm_trash(&name, text, Self::trash_project, window, cx);
     }
 
@@ -481,7 +494,9 @@ impl Main {
         let remove = |_: &Store, state: &mut State| {
             let space = state.spaces.remove(state.active);
             let folders = space.folders().into_iter();
-            folders.filter(|folder| folder.exists()).try_for_each(trash)
+            folders
+                .filter(|folder| folder.exists())
+                .try_for_each(|folder| trash(&folder))
         };
         self.go(remove, window, cx);
         if self.space().folder != folder {
@@ -520,6 +535,7 @@ impl Main {
             .collect();
         Button::new("project")
             .ghost()
+            .max_w_full()
             .dropdown_caret(true)
             .accessibility_label(format!("Project {name}"))
             .child(div().font_semibold().truncate().child(name))

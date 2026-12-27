@@ -17,8 +17,41 @@ use crate::project::{DRAFTS, HOME, Opened, Root, is_draft, join, name_of};
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct State {
+    pub settings: Settings,
     pub active: usize,
     pub spaces: Vec<Space>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Appearance {
+    /// As macOS is
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+/// They count for all projects
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub appearance: Appearance,
+    pub editor_size: u16,
+    pub saves_history: bool,
+    /// For each project
+    pub most_history: usize,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            appearance: Appearance::System,
+            editor_size: 12,
+            saves_history: true,
+            most_history: 100,
+        }
+    }
 }
 
 /// A project, and what belongs to it on this Mac only
@@ -210,9 +243,16 @@ impl Store {
 }
 
 impl Space {
-    /// What is unsaved goes to the Trash with a project of the app
-    pub fn folders(&self) -> [&Path; 2] {
-        [&self.folder, &self.drafts]
+    /// What is unsaved and its history go to the Trash with a project of the app
+    pub fn folders(&self) -> [PathBuf; 3] {
+        [self.folder.clone(), self.drafts.clone(), self.history()]
+    }
+
+    /// Beside its unsaved requests, and never in the project
+    pub fn history(&self) -> PathBuf {
+        let app = self.drafts.parent().and_then(Path::parent);
+        let app = app.unwrap_or(&self.drafts);
+        app.join("history").join(name_of(&self.drafts))
     }
 
     /// Whether another collection can be in it. One that is nothing but a collection has no place for it.
@@ -263,6 +303,14 @@ pub fn new_request(opened: &Opened) -> Result<String> {
     let path = free(&root.folder, "request", ".yml");
     create(&path, REQUEST)?;
     Ok(ids(&name_of(&path)))
+}
+
+/// A request that isn't saved yet, with this text
+pub fn copy_of(opened: &Opened, text: &str) -> Result<String> {
+    let root = opened.root(DRAFTS).ok_or("No project is open")?;
+    let path = free(&root.folder, "request", ".yml");
+    create(&path, text)?;
+    Ok(format!("{DRAFTS}|:{}", name_of(&path)))
 }
 
 /// Saves a request in a collection, and returns its new id
