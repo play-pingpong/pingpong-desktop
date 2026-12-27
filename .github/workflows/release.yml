@@ -1,6 +1,6 @@
 # Makes the download for other people: signed, checked by Apple, and in a draft on the releases page. Nobody else sees
 # a draft, so publishing it is up to you. Start it by hand, on trunk. The secrets are in the environment `release`,
-# which only trunk can use. See README.md.
+# which only trunk can use. See DEVELOPMENT.md.
 name: Release
 
 on:

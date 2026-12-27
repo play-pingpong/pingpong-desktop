@@ -2,7 +2,7 @@
 # Makes dist/PingPong.dmg for other people's Macs: signed, checked by Apple, and ready to download. It publishes nothing.
 set -eu
 cd "$(dirname "$0")/.."
-# The name under which your sign-in for Apple is in the keychain, see README.md
+# The name under which your sign-in for Apple is in the keychain, see DEVELOPMENT.md
 profile=pingpong
 # Only on GitHub, where it is in a keychain of its own
 notary() {
@@ -33,7 +33,7 @@ codesign --sign "$SIGN_AS" --timestamp dist/PingPong.dmg
 
 if ! notary history > /dev/null 2>&1; then
   echo "dist/PingPong.dmg is signed, but Apple hasn't checked it, so other Macs refuse it." >&2
-  echo "Sign in once, as README.md says, and run this again." >&2
+  echo "Sign in once, as DEVELOPMENT.md says, and run this again." >&2
   exit 1
 fi
 answer=$(notary submit dist/PingPong.dmg --wait 2>&1) || true
