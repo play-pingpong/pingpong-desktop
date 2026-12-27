@@ -32,7 +32,9 @@ use serde_json::Value;
 use crate::draft::Draft;
 use crate::form::{Form, FormEvent, editor};
 use crate::history::{Past, Sent};
-use crate::project::{Answer, HOME, Kind, Node, Opened, Session, is_draft, method_and_url, size};
+use crate::project::{
+    Answer, HOME, Kind, Node, Opened, Session, is_draft, method_and_url, owner_of, size,
+};
 use crate::space::{State, Store};
 use library::Job;
 
@@ -417,13 +419,10 @@ impl Main {
         list_methods(&nodes, &mut methods);
         self.nodes = nodes;
         self.methods = Rc::new(methods);
-        self.selected = self
-            .selected
-            .take()
-            .filter(|id| self.methods.contains_key(id));
-        let methods = self.methods.clone();
-        let tabs = &mut self.space_mut().tabs;
-        tabs.retain(|tab| methods.contains_key(tab.as_str()));
+        self.selected = self.selected.take().filter(|id| self.is_known(id));
+        let mut tabs = std::mem::take(&mut self.space_mut().tabs);
+        tabs.retain(|tab| self.is_known(tab));
+        self.space_mut().tabs = tabs;
         self.fill_tree(window, cx);
         self.show_file(window, cx);
     }
@@ -439,7 +438,7 @@ impl Main {
         let selected = self.selected.clone();
         self.tree.update(cx, |tree, cx| {
             tree.set_items(items, cx);
-            let index = selected.and_then(|id| tree.index_of(&id));
+            let index = selected.and_then(|id| tree.index_of(&owner_of(&id).to_string().into()));
             tree.set_selected_index(index, cx);
         });
     }
@@ -517,12 +516,21 @@ impl Main {
         cx.notify();
     }
 
+    /// Whether it is a request, or the settings of a collection or folder
+    fn is_known(&self, id: &str) -> bool {
+        let opened = self.opened.as_ref();
+        self.methods.contains_key(id) || opened.is_some_and(|opened| opened.is_settings(id))
+    }
+
     /// Shows a request, and where it is in the sidebar
     fn select(&mut self, id: SharedString, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.methods.contains_key(&id) {
+        if !self.is_known(&id) {
             return;
         }
         self.show_list(List::Collections, window, cx);
+        let open = id.clone();
+        // Settings are where their collection or folder is
+        let id = SharedString::from(owner_of(&id).to_string());
         // One that the search hides couldn't be shown in the list
         if self.tree.read(cx).index_of(&id).is_none() && !self.filter.read(cx).value().is_empty() {
             self.filter
@@ -534,7 +542,7 @@ impl Main {
             let index = tree.index_of(&id);
             tree.set_selected_index(index, cx);
         });
-        self.choose(id, window, cx);
+        self.choose(open, window, cx);
     }
 
     fn choose(&mut self, id: SharedString, window: &mut Window, cx: &mut Context<Self>) {
@@ -561,7 +569,11 @@ impl Main {
         if self.past.is_some() {
             return self.open_past(true, window, cx);
         }
-        if let Some(id) = self.selected.clone() {
+        if let Some(id) = self
+            .selected
+            .clone()
+            .filter(|id| self.methods.contains_key(id))
+        {
             self.send_with(id, self.environment(), window, cx);
         }
     }
@@ -825,6 +837,36 @@ impl Main {
                 )
             })
             .child(self.environments_button(opened, cx))
+    }
+
+    fn settings_view(&self, id: &SharedString, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let owner = owner_of(id);
+        let name = name_of_node(&self.nodes, owner).unwrap_or_default();
+        let note = if owner.ends_with(':') {
+            "Every request in this collection gets these. A folder or the request itself can set its own."
+        } else {
+            "Every request in this folder gets these. They come before those of the collection, and the request itself can set its own."
+        };
+        v_flex()
+            .size_full()
+            .child(
+                v_flex()
+                    .p_3()
+                    .child(
+                        div()
+                            .text_lg()
+                            .font_semibold()
+                            .child(format!("Settings of {name}")),
+                    )
+                    .child(div().text_color(cx.theme().muted_foreground).child(note)),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .max_w(px(760.))
+                    .child(self.form.clone()),
+            )
     }
 
     fn request(
@@ -1100,6 +1142,9 @@ impl Render for Main {
                     let content = match (past, self.selected.clone()) {
                         (Some(past), _) => past,
                         (_, Some(id)) if self.is_first => self.start(&id, cx).into_any_element(),
+                        (_, Some(id)) if opened.is_settings(&id) => {
+                            self.settings_view(&id, cx).into_any_element()
+                        }
                         (_, Some(id)) => self.request(&opened, &id, cx).into_any_element(),
                         (_, None) => v_flex()
                             .size_full()
@@ -1149,6 +1194,14 @@ fn beside(bar: impl IntoElement, request: AnyElement, response: AnyElement) -> i
                 .child(resizable_panel().child(response)),
         ),
     )
+}
+
+fn name_of_node(nodes: &[Node], id: &str) -> Option<String> {
+    nodes.iter().find_map(|node| match &node.kind {
+        _ if node.id == id => Some(node.name.clone()),
+        Kind::Folder(inside) => name_of_node(inside, id),
+        _ => None,
+    })
 }
 
 /// The method of each request. One that can't be read has none.
@@ -2140,5 +2193,54 @@ mod tests {
             let passed: Vec<_> = checks.iter().map(|check| check.passed).collect();
             assert_eq!((passed, main.tab), (vec![true, false], 2));
         });
+    }
+
+    #[gpui_kit::test]
+    fn gives_a_login_to_a_whole_collection(cx: &mut TestAppContext) {
+        let (address, asked) = serve(|_| ("text/plain", b"ok".to_vec()));
+        let request = REQUEST.replace("ADDRESS", &address);
+        let request = format!("{request}  auth: inherit\n");
+        let folder = TestFolder::new(&[COLLECTION, ("a.yml", &request)]);
+        let mut test = Newcomer::new(app(), cx);
+        test.accept(folder.0.clone());
+        let main = test.main.clone();
+        test.act(|window, cx| {
+            main.update(cx, |main, cx| {
+                main.open_settings("home|:".into(), "Shop".into(), window, cx)
+            })
+        });
+        let form = test.main.read_with(test.cx, |main, cx| {
+            assert_eq!(main.selected, Some(id("opencollection.yml")));
+            assert!(main.form.read(cx).is_settings());
+            main.form.clone()
+        });
+        test.act(|_, cx| {
+            form.update(cx, |form, cx| {
+                form.draft.auth = serde_json::json!({ "type": "bearer", "token": "abc" });
+                cx.emit(FormEvent::Changed);
+            })
+        });
+        // There is nothing to send here
+        test.press("cmd-enter");
+        test.act(|window, cx| main.update(cx, |main, cx| main.select(id("a.yml"), window, cx)));
+        assert!(asked.lock().unwrap().is_empty());
+        test.press("cmd-enter");
+        assert!(
+            asked.lock().unwrap()[0]
+                .to_lowercase()
+                .contains("authorization: bearer abc")
+        );
+
+        // A command that is pasted into the address becomes the request
+        test.press("cmd-n");
+        test.write(&format!(
+            "curl {address}/new -X PUT -H 'x-b: 2' --json '{{}}'"
+        ));
+        test.press("cmd-enter");
+        let head = asked.lock().unwrap()[1].to_lowercase();
+        assert!(
+            head.starts_with("put /new ") && head.contains("x-b: 2"),
+            "{head}"
+        );
     }
 }

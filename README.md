@@ -17,6 +17,8 @@ It is at its very beginning, and there is no download yet.
 - Save a response as a file
 - Keep the requests of each API or app in its own project. You start in the default project, and the name at the top left has all the others.
 - Open any folder as a project. One that has collections shows them, and one that has none gets its files as soon as you save the first request. If there are other files in the folder, the project gets its own folder `pingpong` in there. The next time you open the folder, you are back where you left off.
+- Arrange requests in folders, and give a login, headers and variables to a whole folder or collection
+- Paste a cURL command into the address, or copy a request as one
 - Move a collection from one project to another
 - Look back at what you sent from a project and what came back, and send it again. The history stays on your Mac and never gets into the project. You can switch it off or clear it in the settings.
 - Keep several requests open in tabs

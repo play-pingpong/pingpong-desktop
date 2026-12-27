@@ -11,7 +11,7 @@ use pingpong_core::{
 };
 use serde_json::{Map, Value};
 
-use crate::draft::Draft;
+use crate::draft::{Draft, Entry, text};
 use crate::json;
 use crate::vault::Secrets;
 
@@ -177,6 +177,22 @@ pub fn join(folder: &str, file: &str) -> String {
     }
 }
 
+/// The file with the settings of a collection or folder
+pub fn settings_of(id: &str) -> String {
+    match id.ends_with(':') {
+        true => format!("{id}opencollection.yml"),
+        false => format!("{id}/folder.yml"),
+    }
+}
+
+/// The other way around
+pub fn owner_of(settings: &str) -> &str {
+    settings
+        .strip_suffix("opencollection.yml")
+        .or(settings.strip_suffix("/folder.yml"))
+        .unwrap_or(settings)
+}
+
 /// Whether an id belongs to a request that isn't saved in a collection yet
 pub fn is_draft(id: &str) -> bool {
     id.strip_prefix(DRAFTS)
@@ -192,6 +208,12 @@ impl Opened {
                 let mut inside = Vec::new();
                 for path in request_paths(&collection.project) {
                     add(&mut inside, root, collection, 0, &path);
+                }
+                // One without requests is there too
+                for path in collection.project.folders.keys() {
+                    if let Some(folder) = path.strip_suffix("folder.yml") {
+                        add(&mut inside, root, collection, 0, folder);
+                    }
                 }
                 if root.key == DRAFTS {
                     for node in &mut inside {
@@ -301,11 +323,59 @@ impl Opened {
         }
     }
 
+    /// Whether it is the file with what a collection or folder gives to its requests
+    pub fn is_settings(&self, id: &str) -> bool {
+        let name = id.rsplit([':', '/']).next();
+        matches!(name, Some("opencollection.yml" | "folder.yml")) && self.text(id).is_some()
+    }
+
+    /// The headers and the login that a request gets from around it
+    pub fn around(&self, id: &str) -> (Vec<Entry>, Option<Value>) {
+        let Some((_, collection, path)) = self.find(id) else {
+            return Default::default();
+        };
+        let project = &collection.project;
+        let folders = path.match_indices('/').filter_map(|(end, _)| {
+            let folder = project.folders.get(&format!("{}/folder.yml", &path[..end]));
+            folder.map(|folder| &folder.request)
+        });
+        let (mut headers, mut auth) = (Vec::<Entry>::new(), None);
+        for layer in std::iter::once(&project.collection.request).chain(folders) {
+            for header in layer
+                .headers
+                .iter()
+                .flatten()
+                .filter(|header| !header.disabled)
+            {
+                headers.retain(|other| !text(other, "name").eq_ignore_ascii_case(&header.name));
+                headers.push(Entry::from_iter([
+                    ("name".into(), header.name.clone().into()),
+                    ("value".into(), header.value.clone().into()),
+                ]));
+            }
+            let own = layer.auth.as_ref();
+            auth = own
+                .filter(|auth| !auth.is_null() && **auth != "inherit")
+                .or(auth);
+        }
+        (headers, auth.cloned())
+    }
+
     /// What can be edited of a request that can be read
     pub fn draft(&self, id: &str) -> Option<Draft> {
-        self.request(id)?;
+        let is_settings = self.is_settings(id);
+        if !is_settings {
+            self.request(id)?;
+        }
         let mut draft = None;
-        change_file(self.text(id)?, |file| draft = Some(Draft::read(file))).ok()?;
+        let read = |file: &mut Map<String, Value>| {
+            draft = Some(if is_settings {
+                Draft::read_part(file, "request")
+            } else {
+                Draft::read(file)
+            });
+        };
+        change_file(self.text(id)?, read).ok()?;
         draft
     }
 
@@ -441,6 +511,9 @@ fn add(
         if let Kind::Folder(children) = &mut nodes[index].kind {
             add(children, root, collection, end + 1, path);
         }
+        return;
+    }
+    if path.len() == start {
         return;
     }
     let request = project.requests.get(path);

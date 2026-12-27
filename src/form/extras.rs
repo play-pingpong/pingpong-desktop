@@ -304,12 +304,17 @@ impl Form {
         let quiet = cx.theme().muted_foreground;
         let auth = &self.draft.auth;
         let current = kind(auth).to_string();
-        let choices = TYPES.map(|(value, name)| (value.to_string(), name.to_string()));
+        let is_settings = self.is_settings();
+        // A collection or folder without its own leaves it to what is around it
+        let choices = TYPES
+            .iter()
+            .filter(|(value, _)| !is_settings || *value != "inherit");
+        let choices = choices.map(|(value, name)| (value.to_string(), name.to_string()));
         let types = Self::picker(
             "auth-type",
             "Type of authorization".into(),
             current.clone(),
-            choices.into(),
+            choices.collect(),
             |form, kind| {
                 if kind == self::kind(&form.draft.auth) {
                     return;
@@ -356,6 +361,7 @@ impl Form {
             )
         });
         let note = match current.as_str() {
+            "" if is_settings => Some("Nothing is set here."),
             "" => Some("The request is sent without a login."),
             "inherit" => Some(
                 "It uses the login of its folder, or else of its collection. In a request that isn't saved yet, there is none.",

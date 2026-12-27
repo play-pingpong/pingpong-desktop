@@ -7,7 +7,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::{CloseTab, Main, NewRequest, method_label};
-use crate::project::{is_draft, method_and_url, short_path};
+use crate::project::{is_draft, method_and_url, owner_of, short_path};
 use crate::space;
 
 impl Main {
@@ -85,12 +85,18 @@ impl Main {
             let request = opened.and_then(|opened| opened.request(id));
             let (method, url) = request.map(method_and_url).unwrap_or_default();
             let name = request.and_then(|request| request.info.name.clone());
-            let name = name.unwrap_or_else(|| short_path(&url));
+            let is_settings = opened.is_some_and(|opened| opened.is_settings(id));
+            let name = if is_settings {
+                super::name_of_node(&self.nodes, owner_of(id)).unwrap_or_default()
+            } else {
+                name.unwrap_or_else(|| short_path(&url))
+            };
             let is_active = self.past.is_none() && self.selected.as_deref() == Some(id.as_str());
             let is_loose = self.loose.as_deref() == Some(id.as_str());
             let (open, close) = (SharedString::from(id.clone()), id.clone());
             let (main, others) = (cx.entity().downgrade(), id.clone());
-            let copied = opened.and_then(|opened| opened.text(id)).cloned();
+            let copied = opened.and_then(|opened| opened.text(id));
+            let copied = copied.filter(|_| !is_settings).cloned();
             h_flex()
                 .id(("tab", index))
                 .relative()
@@ -120,7 +126,11 @@ impl Main {
                         .small()
                         .min_w_0()
                         .accessibility_label(format!("Tab {name}"))
-                        .child(method_label(&method, cx))
+                        .child(if is_settings {
+                            IconName::Settings.into_any_element()
+                        } else {
+                            method_label(&method, cx).into_any_element()
+                        })
                         .child(
                             div()
                                 .min_w_0()
@@ -162,12 +172,15 @@ impl Main {
                     let (close, all, copy) = (main.clone(), main.clone(), main.clone());
                     let (others, copied) = (others.clone(), copied.clone());
                     menu.item(
-                        PopupMenuItem::new("Duplicate").on_click(move |_, window, cx| {
-                            let Some(text) = copied.clone() else { return };
-                            let work = move |opened: &_| space::copy_of(opened, &text).map(Some);
-                            copy.update(cx, |main, cx| main.run(None, false, work, window, cx))
-                                .ok();
-                        }),
+                        PopupMenuItem::new("Duplicate")
+                            .disabled(copied.is_none())
+                            .on_click(move |_, window, cx| {
+                                let Some(text) = copied.clone() else { return };
+                                let work =
+                                    move |opened: &_| space::copy_of(opened, &text).map(Some);
+                                copy.update(cx, |main, cx| main.run(None, false, work, window, cx))
+                                    .ok();
+                            }),
                     )
                     .separator()
                     .item(

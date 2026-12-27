@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::draft::{Draft, Entry};
-use crate::project::{DRAFTS, HOME, Opened, Root, is_draft, join, name_of};
+use crate::project::{DRAFTS, HOME, Opened, Root, is_draft, join, name_of, settings_of};
 
 /// What the app remembers until the next start
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -112,6 +112,7 @@ pub enum Target {
 
 const COLLECTION: &str = "opencollection: \"1.0.0\"\n";
 const WORKSPACE: &str = "opencollection: \"1.0.0\"\ninfo:\n  type: workspace\n";
+const FOLDER: &str = "info:\n  type: folder\n";
 const REQUEST: &str = "info:\n  type: http\nhttp:\n  method: GET\n  url: \"\"\n";
 
 macro_rules! example {
@@ -358,12 +359,20 @@ pub fn keep(opened: &Opened, id: &str, name: &str, target: &Target) -> Result<St
 /// Gives a request or a collection another name. Its file stays where it is, because suites can name it.
 pub fn rename(opened: &Opened, id: &str, name: &str) -> Result<()> {
     let (root, collection, path) = opened.find(id).ok_or("It is not there any more")?;
-    let path = if path.is_empty() {
-        "opencollection.yml"
-    } else {
-        &path
+    let path = match path.as_str() {
+        "" => "opencollection.yml".into(),
+        _ if root.files.contains_key(&join(&collection.path, &path)) => path,
+        // A folder doesn't need a file, and gets one for its name
+        _ => {
+            let path = format!("{path}/folder.yml");
+            if !root.files.contains_key(&join(&collection.path, &path)) {
+                let file = root.folder.join(&collection.path).join(&path);
+                return create(&file, &named(FOLDER, name)?);
+            }
+            path
+        }
     };
-    let path = join(&collection.path, path);
+    let path = join(&collection.path, &path);
     let before = root
         .files
         .get(&path)
@@ -391,6 +400,93 @@ fn unlist(home: &Root, path: &str) -> Result<()> {
     change_workspace(home, |list| {
         list.retain(|entry| entry["path"].as_str().map(tidy) != Some(path));
     })
+}
+
+pub fn new_folder(opened: &Opened, place: &str, name: &str) -> Result<()> {
+    let (root, collection, path) = opened.find(place).ok_or("It is not there any more")?;
+    begin(root)?;
+    let around = root.folder.join(&collection.path).join(path);
+    let folder = free(&around, &slug(name), "");
+    create(&folder.join("folder.yml"), &named(FOLDER, name)?)
+}
+
+/// The id of the settings of a collection or folder. A folder gets its file for them now.
+pub fn settings(opened: &Opened, id: &str, name: &str) -> Result<String> {
+    let (root, collection, path) = opened.find(id).ok_or("It is not there any more")?;
+    let settings = settings_of(id);
+    if opened.text(&settings).is_none() {
+        if path.is_empty() {
+            begin(root)?;
+        } else {
+            let folder = root.folder.join(&collection.path).join(path);
+            create(&folder.join("folder.yml"), &named(FOLDER, name)?)?;
+        }
+    }
+    Ok(settings)
+}
+
+/// Makes a copy beside a request, and returns its id
+pub fn duplicate(opened: &Opened, id: &str) -> Result<String> {
+    let (root, collection, path) = opened.find(id).ok_or("It is not there any more")?;
+    let text = opened.text(id).ok_or("The request is not there any more")?;
+    if root.key == DRAFTS {
+        return copy_of(opened, text);
+    }
+    let old = opened
+        .request(id)
+        .and_then(|request| request.info.name.clone());
+    let name = format!("{} copy", old.unwrap_or("Request".into()));
+    let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
+    let around = root.folder.join(&collection.path).join(folder);
+    let copy = free(&around, &slug(&name), ".yml");
+    create(&copy, &named(text, &name)?)?;
+    let path = join(folder, &name_of(&copy));
+    Ok(format!("{}|{}:{path}", root.key, collection.path))
+}
+
+/// Moves a request into another collection or folder. Suites in its collection still find it.
+pub fn move_request(opened: &Opened, id: &str, place: &str) -> Result<String> {
+    let gone = "It is not there any more";
+    let (root, collection, path) = opened.find(id).ok_or(gone)?;
+    let (there, target, folder) = opened.find(place).ok_or(gone)?;
+    let from = root.folder.join(&collection.path).join(&path);
+    let around = there.folder.join(&target.path).join(&folder);
+    let old = name_of(&from);
+    let to = free(&around, old.strip_suffix(".yml").unwrap_or(&old), ".yml");
+    let new = join(&folder, &name_of(&to));
+    let is_same = root.key == there.key && collection.path == target.path;
+    let mut suites = Vec::new();
+    let start = join(&collection.path, "");
+    for (file, text) in &root.files {
+        let is_own = start.is_empty() || file.starts_with(&format!("{start}/"));
+        if !is_own || !file.ends_with(".suite.yaml") {
+            continue;
+        }
+        let changed = change_file(text, |file| {
+            let steps = file.get_mut("steps").and_then(Value::as_array_mut);
+            for step in steps
+                .into_iter()
+                .flatten()
+                .filter(|step| step["request"] == *path)
+            {
+                step["request"] = new.clone().into();
+            }
+        });
+        if let Some(changed) = changed.ok().filter(|changed| changed != text) {
+            suites.push((file, text, changed));
+        }
+    }
+    if let Some((suite, ..)) = suites.first().filter(|_| !is_same) {
+        return Err(format!(
+            "{suite} uses this request, so it can only move inside of its collection."
+        ));
+    }
+    fs::create_dir_all(&around).map_err(|error| problem(&around, error))?;
+    fs::rename(&from, &to).map_err(|error| problem(&from, error))?;
+    for (file, before, after) in suites {
+        written(write_file(&root.folder, file, before, &after), file)?;
+    }
+    Ok(format!("{}|{}:{new}", there.key, target.path))
 }
 
 /// Makes an empty collection in the project
@@ -1089,5 +1185,75 @@ mod tests {
         let id = new_request(&code.open()).unwrap();
         assert_eq!(code.open().environments(&id), ["dev"]);
         assert!(code.open().problems().is_empty());
+    }
+
+    #[test]
+    fn arranges_requests_in_folders() {
+        let folder = TestFolder::new(&[
+            ("shop/opencollection.yml", SHOP.1),
+            (
+                "shop/a.yml",
+                "info:\n  name: A\n  type: http\nhttp:\n  method: GET\n  url: https://a.test\n",
+            ),
+            (
+                "shop/old/b.yml",
+                "info:\n  type: http\nhttp:\n  method: GET\n  url: https://b.test\n",
+            ),
+            (
+                "shop/smoke.suite.yaml",
+                "pingpong: \"1.0\"\ninfo:\n  name: Smoke\nsteps:\n  - request: a.yml # first\n",
+            ),
+            ("work/workspace.yml", &named(WORKSPACE, "Work").unwrap()),
+        ]);
+        let root = folder.0.canonicalize().unwrap();
+        let (store, mut state) = start(&folder);
+        store
+            .add(&mut state, look_at(&root.join("shop")).unwrap())
+            .unwrap();
+        let shop = state.spaces[1].clone();
+        let read = |path: &str| fs::read_to_string(root.join("shop").join(path)).unwrap();
+        // An empty folder is there too, and one without a file can still get a name
+        new_folder(&shop.open(), "home|:", "New users").unwrap();
+        rename(&shop.open(), "home|:old", "Older").unwrap();
+        let nodes = shop.open().nodes();
+        let Kind::Folder(inside) = &nodes[0].kind else {
+            panic!()
+        };
+        let inside: Vec<_> = inside.iter().map(|node| &*node.name).collect();
+        assert_eq!(inside, ["A", "Older", "New users"]);
+
+        // A suite still finds a request that moved, and one that it uses can't leave the collection
+        let id = move_request(&shop.open(), "home|:a.yml", "home|:new-users").unwrap();
+        assert_eq!(id, "home|:new-users/a.yml");
+        assert!(read("smoke.suite.yaml").contains("- request: new-users/a.yml # first"));
+        let copy = duplicate(&shop.open(), &id).unwrap();
+        assert_eq!(copy, "home|:new-users/a-copy.yml");
+        store
+            .add(&mut state, look_at(&root.join("work")).unwrap())
+            .unwrap();
+        let mut both = state.spaces[2].clone();
+        both.projects.push(Link {
+            folder: root.join("shop"),
+            new: None,
+        });
+        add_example(&both.open()).unwrap();
+        let shop_key = root.join("shop");
+        let linked = |path: &str| format!("{}|:{path}", shop_key.display());
+        let there = "home|collections/example-shop:orders";
+        let refused = move_request(&both.open(), &linked("new-users/a.yml"), there);
+        assert!(refused.unwrap_err().contains("smoke.suite.yaml uses"));
+        let moved = move_request(&both.open(), &linked("new-users/a-copy.yml"), there).unwrap();
+        assert_eq!(moved, "home|collections/example-shop:orders/a-copy.yml");
+        assert!(both.open().request(&moved).is_some() && both.open().problems().is_empty());
+
+        // What a folder gives counts before what its collection gives
+        let settings = settings(&shop.open(), "home|:new-users", "New users").unwrap();
+        let opened = shop.open();
+        assert!(opened.is_settings(&settings) && !opened.is_settings(&id));
+        let mut draft = opened.draft(&settings).unwrap();
+        draft.auth = json!({ "type": "bearer", "token": "x" });
+        assert_eq!(opened.save(&settings, &draft), Ok(true));
+        assert!(read("new-users/folder.yml").contains("request:\n  auth:"));
+        assert_eq!(shop.open().around(&id).1.unwrap()["token"], "x");
     }
 }
