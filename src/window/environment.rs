@@ -229,14 +229,13 @@ impl Main {
                         .ok();
                     })
             });
-            let footer = buttons("Save").w_full().children(remove);
             dialog
                 .title(title)
                 .w(px(640.))
                 // A click beside it would take away everything that was typed
                 .overlay_closable(false)
                 .child(form.clone())
-                .footer(footer)
+                .footer(buttons("Save", remove))
                 // It closes when everything is saved
                 .on_ok(move |_, window, cx| {
                     save.update(cx, |main, cx| {

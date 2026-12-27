@@ -468,7 +468,7 @@ impl Main {
                 .title(title.clone())
                 .w(px(420.))
                 .child(text)
-                .footer(buttons("Move to Trash"))
+                .footer(buttons("Move to Trash", None))
                 .on_ok(move |_, window, cx| {
                     main.update(cx, |main, cx| done(main, window, cx)).is_ok()
                 })
@@ -624,7 +624,7 @@ impl Main {
                 .title("Save request")
                 .w(px(420.))
                 .child(form.clone())
-                .footer(buttons("Save"))
+                .footer(buttons("Save", None))
                 .on_ok(move |_, window, cx| {
                     let SaveForm {
                         name,
@@ -697,7 +697,7 @@ impl Main {
                 .title(title)
                 .w(px(420.))
                 .child(Input::new(&input).aria_label("Name"))
-                .footer(buttons(action))
+                .footer(buttons(action, None))
                 .on_ok(move |_, window, cx| {
                     let name = name.read(cx).value().trim().to_string();
                     !name.is_empty()
@@ -855,8 +855,10 @@ fn first(nodes: &[Node]) -> Option<SharedString> {
     })
 }
 
-pub fn buttons(action: &'static str) -> DialogFooter {
+/// `other` is something else that can be done, away from the two usual answers
+pub fn buttons(action: &'static str, other: Option<Button>) -> DialogFooter {
     DialogFooter::new()
+        .children(other)
         .child(DialogClose::new().trigger(|button| button.outline().label("Cancel")))
         .child(DialogAction::new().child(Button::new("ok").primary().label(action)))
 }
