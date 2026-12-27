@@ -1,0 +1,36 @@
+#!/bin/sh
+# Makes dist/PingPong.dmg for other people's Macs: signed, checked by Apple, and ready to download. It publishes nothing.
+set -eu
+cd "$(dirname "$0")/.."
+# The name under which your sign-in for Apple is in the keychain, see README.md
+profile=pingpong
+if [ -n "$(git status --porcelain)" ]; then
+  echo "Commit your changes first, so that everybody can see what this version was built from." >&2
+  exit 1
+fi
+SIGN_AS=$(security find-identity -v -p codesigning | sed -n 's/.*"\(Developer ID Application: .*\)"/\1/p' | head -1)
+if [ -z "$SIGN_AS" ]; then
+  echo "There is no Developer ID Application certificate in your keychain." >&2
+  exit 1
+fi
+export SIGN_AS
+packaging/bundle.sh
+codesign --verify --strict --deep dist/PingPong.app
+
+disk=$(mktemp -d)
+cp -R dist/PingPong.app "$disk/"
+ln -s /Applications "$disk/Applications"
+rm -f dist/PingPong.dmg
+hdiutil create -quiet -volname PingPong -srcfolder "$disk" -format ULFO dist/PingPong.dmg
+rm -rf "$disk"
+codesign --sign "$SIGN_AS" --timestamp dist/PingPong.dmg
+
+if ! xcrun notarytool history --keychain-profile "$profile" > /dev/null 2>&1; then
+  echo "dist/PingPong.dmg is signed, but Apple hasn't checked it, so other Macs refuse it." >&2
+  echo "Sign in once, as README.md says, and run this again." >&2
+  exit 1
+fi
+xcrun notarytool submit dist/PingPong.dmg --keychain-profile "$profile" --wait
+xcrun stapler staple dist/PingPong.dmg
+spctl --assess --type open --context context:primary-signature --verbose dist/PingPong.dmg
+shasum -a 256 dist/PingPong.dmg

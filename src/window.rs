@@ -41,6 +41,7 @@ use crate::project::{
 };
 use crate::run::PastRun;
 use crate::space::{self, State, Store};
+use crate::update;
 use library::Job;
 use response::Sending;
 
@@ -89,6 +90,8 @@ pub struct Main {
     opened: Option<Arc<Opened>>,
     session: Option<Arc<Session>>,
     problem: Option<SharedString>,
+    /// A newer version that somebody can get
+    update: Option<String>,
     /// A problem that stays until the app starts again
     notice: Option<SharedString>,
     store: Store,
@@ -225,6 +228,7 @@ impl Main {
             opened: None,
             session: None,
             problem: None,
+            update: None,
             notice: None,
             store,
             state,
@@ -274,10 +278,29 @@ impl Main {
         this.focus.focus(window, cx);
         this.enter(window, cx);
         this.notice = problem.map(Into::into);
+        this.look_for_update(cx);
         if let Some(folder) = folder {
             this.accept(vec![folder], window, cx);
         }
         this
+    }
+
+    /// Once for each start, and never while somebody works on the app itself
+    fn look_for_update(&self, cx: &mut Context<Self>) {
+        let is_built = !cfg!(any(test, debug_assertions, feature = "driver"));
+        if !is_built || !self.state.settings.looks_for_updates {
+            return;
+        }
+        let found = cx.background_executor().spawn(async { update::look() });
+        cx.spawn(async move |this, cx| {
+            let found = found.await;
+            this.update(cx, |this, cx| {
+                this.update = found;
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn read_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {

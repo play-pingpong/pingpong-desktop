@@ -106,6 +106,16 @@ impl Main {
                         main.set(|settings| settings.saves_history = is_on, window, cx)
                     })
                 });
+            let looks = main.clone();
+            let looks = Switch::new("looks-for-updates")
+                .checked(settings.looks_for_updates)
+                .accessibility_label("Look for new versions")
+                .on_change(move |is_on: &bool, window, cx| {
+                    let is_on = *is_on;
+                    looks.update(cx, |main, cx| {
+                        main.set(|settings| settings.looks_for_updates = is_on, window, cx)
+                    })
+                });
             let clear = Button::new("clear-history").h(CONTROL)
                 .outline()
                 .label("Clear history")
@@ -135,6 +145,16 @@ impl Main {
                         "Clear history",
                         Some(format!("Of {project}. Saved requests stay. It can't be undone.")),
                         clear,
+                        cx,
+                    ))
+                    .child(heading("This app"))
+                    .child(row(
+                        "Look for new versions",
+                        Some(format!(
+                            "You have PingPong {}. Each start asks our website for the latest one, and sends nothing about you.",
+                            crate::update::VERSION
+                        )),
+                        looks,
                         cx,
                     )),
             )

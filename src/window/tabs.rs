@@ -294,6 +294,13 @@ impl Main {
                     .child(div().size_2().rounded_full().bg(color))
                     .child(text),
             )
+            .children(self.update.as_ref().map(|version| {
+                Button::new("update")
+                    .link()
+                    .xsmall()
+                    .label(format!("PingPong {version} is there"))
+                    .on_click(|_, _, cx| cx.open_url(crate::update::DOWNLOADS))
+            }))
             .children(shown)
             .children(answer.map(|answer| answer.charset()))
     }
