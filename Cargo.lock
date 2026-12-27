@@ -5467,6 +5467,7 @@ dependencies = [
  "pingpong-core",
  "serde",
  "serde_json",
+ "url",
 ]
 
 [[package]]

@@ -1,6 +1,7 @@
 pub mod bar;
 mod environment;
 mod history;
+mod import;
 mod library;
 mod settings;
 mod start;
@@ -49,7 +50,8 @@ actions!(
         SaveAnswer,
         SearchAll,
         Preferences,
-        CloseTab
+        CloseTab,
+        ImportFile
     ]
 );
 
@@ -1117,13 +1119,14 @@ impl Render for Main {
             .on_action(cx.listener(Self::new_request))
             .on_action(cx.listener(Self::save_request))
             .on_action(cx.listener(|this, _: &NewProject, window, cx| this.ask_project(window, cx)))
-            .on_drop(cx.listener(|this, folders: &ExternalPaths, window, cx| {
-                this.accept(folders.paths().to_vec(), window, cx)
+            .on_drop(cx.listener(|this, dropped: &ExternalPaths, window, cx| {
+                this.accept(dropped.paths().to_vec(), window, cx)
             }))
             .on_action(cx.listener(Self::send))
             .on_action(cx.listener(Self::save_answer))
             .on_action(cx.listener(Self::search))
             .on_action(cx.listener(Self::settings))
+            .on_action(cx.listener(Self::ask_import))
             .on_action(cx.listener(Self::close_tab))
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
@@ -2243,6 +2246,59 @@ mod tests {
         assert!(
             head.starts_with("put /new ") && head.contains("x-b: 2"),
             "{head}"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn brings_a_collection_from_postman(cx: &mut TestAppContext) {
+        let file = r#"{"info":{"name":"Shop"},"item":[{"name":"List","request":"https://a.test/{{token}}"}]}"#;
+        let folder = TestFolder::new(&[("shop.json", file), ("other.json", "{}")]);
+        let mut test = Newcomer::new(app(), cx);
+        test.accept(folder.0.join("other.json"));
+        test.main.read_with(test.cx, |main, _| {
+            assert!(
+                main.problem
+                    .as_ref()
+                    .unwrap()
+                    .contains("other.json can't be imported")
+            );
+        });
+        // Nothing is written before somebody agrees
+        test.accept(folder.0.join("shop.json"));
+        assert_eq!(test.names(), ["New request"]);
+        test.act(|window, cx| window.click("ok", cx));
+        test.cx.executor().advance_clock(Duration::from_secs(1));
+        wait(test.cx);
+        assert_eq!(
+            (&*test.project(), test.names()),
+            (
+                "Default project",
+                vec!["New request".to_string(), "Shop".into()]
+            )
+        );
+        test.main.read_with(test.cx, |main, _| {
+            assert_eq!(
+                main.selected.as_deref(),
+                Some("home|collections/shop:list.yml")
+            );
+        });
+
+        // One that wants a value of this project gets a project of its own, unless somebody chooses otherwise
+        let main = test.main.clone();
+        let space = test
+            .main
+            .read_with(test.cx, |main, _| main.space().folder.clone());
+        std::fs::create_dir_all(space.join("environments")).unwrap();
+        let secret = "name: dev\nvariables:\n  - name: token\n    secret: true\n";
+        std::fs::write(space.join("environments/dev.yml"), secret).unwrap();
+        test.act(|window, cx| main.update(cx, |main, cx| main.read_again(window, cx)));
+        test.accept(folder.0.join("shop.json"));
+        test.act(|window, cx| window.click("ok", cx));
+        test.cx.executor().advance_clock(Duration::from_secs(1));
+        wait(test.cx);
+        assert_eq!(
+            (&*test.project(), test.names()),
+            ("Shop", vec!["Shop".to_string()])
         );
     }
 }

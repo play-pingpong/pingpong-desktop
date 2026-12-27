@@ -2,11 +2,12 @@
 
 use std::sync::{Arc, LazyLock};
 
+use gpui_kit::assets::IconName as Icons;
 use gpui_kit::component::button::*;
-use gpui_kit::component::{ActiveTheme as _, IconName, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, StyledExt as _, h_flex, v_flex};
 use gpui_kit::*;
 
-use super::{Main, OpenFolder, Send};
+use super::{ImportFile, Main, OpenFolder, Send};
 use crate::form::CONTROL;
 use crate::space;
 
@@ -46,6 +47,10 @@ impl Main {
             cx,
         );
         let example = example.on_click(look);
+        let bring = cx.listener(|this, _, window, cx| this.ask_import(&ImportFile, window, cx));
+        let note = "From Postman, or from an OpenAPI description";
+        let import = option("bring", Icons::Upload, "Bring your collections", note, cx);
+        let import = import.on_click(bring);
         let note = "A project that you have, or any folder for a new one";
         let folder = option("folder", IconName::FolderOpen, "Open a folder", note, cx);
         let folder = folder.on_click(choose);
@@ -82,6 +87,8 @@ impl Main {
                         .rounded(cx.theme().radius)
                         .child(example)
                         .child(div().h_px().bg(cx.theme().border))
+                        .child(import)
+                        .child(div().h_px().bg(cx.theme().border))
                         .child(folder),
                 ),
         )
@@ -90,7 +97,7 @@ impl Main {
 
 fn option(
     id: &'static str,
-    icon: IconName,
+    icon: impl Into<Icon>,
     title: &'static str,
     note: &'static str,
     cx: &App,
@@ -106,7 +113,7 @@ fn option(
             h_flex()
                 .w_full()
                 .gap_3()
-                .child(div().text_color(quiet).child(icon))
+                .child(div().text_color(quiet).child(icon.into()))
                 .child(
                     v_flex()
                         .flex_1()

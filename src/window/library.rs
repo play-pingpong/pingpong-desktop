@@ -11,7 +11,7 @@ use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme as _, IconName, StyledExt as _, WindowExt as _, v_flex};
 use gpui_kit::*;
 
-use super::{Main, NewRequest, OpenFolder, SaveRequest};
+use super::{ImportFile, Main, NewRequest, OpenFolder, SaveRequest};
 use crate::draft::Body;
 use crate::form::CONTROL;
 use crate::project::{HOME, Kind, Node, Opened, Session, is_draft, join, name_of, short};
@@ -285,6 +285,13 @@ impl Main {
 
     /// Takes any folder, and opens the project in it
     pub fn accept(&mut self, folders: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+        // Projects are in YAML, so this can only be from another tool
+        if let [file] = &folders[..]
+            && file.is_file()
+            && file.extension().is_some_and(|ending| ending == "json")
+        {
+            return self.import(file.clone(), window, cx);
+        }
         let open =
             |this: &mut Self, projects: Vec<Found>, window: &mut Window, cx: &mut Context<Self>| {
                 let open = |store: &Store, state: &mut State| {
@@ -390,7 +397,7 @@ impl Main {
     // Projects
 
     /// Changes the list of projects, and shows the one that is active then
-    fn go(
+    pub(super) fn go(
         &mut self,
         change: impl FnOnce(&Store, &mut State) -> Result<(), String>,
         window: &mut Window,
@@ -453,7 +460,7 @@ impl Main {
             .icon(IconName::Plus)
             .accessibility_label("Add")
             .dropdown_menu(move |menu, _, _| {
-                let (request, collection) = (main.clone(), main.clone());
+                let (request, collection, import) = (main.clone(), main.clone(), main.clone());
                 menu.item(
                     PopupMenuItem::new("New Request").on_click(move |_, window, cx| {
                         request
@@ -469,6 +476,13 @@ impl Main {
                                 .update(cx, |main, cx| main.ask_collection(window, cx))
                                 .ok();
                         }),
+                )
+                .item(
+                    PopupMenuItem::new("Import…").on_click(move |_, window, cx| {
+                        import
+                            .update(cx, |main, cx| main.ask_import(&ImportFile, window, cx))
+                            .ok();
+                    }),
                 )
             })
     }

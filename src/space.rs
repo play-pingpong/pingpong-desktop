@@ -489,6 +489,21 @@ pub fn move_request(opened: &Opened, id: &str, place: &str) -> Result<String> {
     Ok(format!("{}|{}:{new}", there.key, target.path))
 }
 
+/// Adds a collection from another tool, and returns the id of its first request
+pub fn add_import(
+    opened: &Opened,
+    name: &str,
+    files: &[(String, String)],
+    first: Option<&str>,
+) -> Result<Option<String>> {
+    let home = opened.root(HOME).ok_or("No project is open")?;
+    let files = files
+        .iter()
+        .map(|(path, text)| (path.as_str(), text.as_str()));
+    let path = add_collection(home, name, &files.collect::<Vec<_>>())?;
+    Ok(first.map(|first| format!("{HOME}|{path}:{first}")))
+}
+
 /// Makes an empty collection in the project
 pub fn new_collection(opened: &Opened, name: &str) -> Result<()> {
     let home = opened.root(HOME).ok_or("No project is open")?;
@@ -724,7 +739,7 @@ fn named(text: &str, name: &str) -> Result<String> {
 }
 
 /// A name for a file, as the web app makes them
-fn slug(name: &str) -> String {
+pub fn slug(name: &str) -> String {
     let mut slug = String::new();
     for letter in name.to_lowercase().chars() {
         if letter.is_alphanumeric() {
