@@ -1,4 +1,7 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+mod library;
+mod start;
+
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fs;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -24,9 +27,21 @@ use serde_json::Value;
 
 use crate::draft::Draft;
 use crate::form::{Form, FormEvent, editor};
-use crate::project::{Answer, Kind, Node, Opened, Session, open, size};
+use crate::project::{Answer, HOME, Kind, Node, Opened, Session, is_draft, size};
+use crate::space::{State, Store};
+use library::Job;
 
-actions!(pingpong, [OpenFolder, Send, SaveAnswer]);
+actions!(
+    pingpong,
+    [
+        NewRequest,
+        NewWorkspace,
+        OpenFolder,
+        SaveRequest,
+        Send,
+        SaveAnswer
+    ]
+);
 
 const TABS: [&str; 3] = ["Body", "Headers", "Checks"];
 
@@ -42,16 +57,21 @@ struct Stuck {
 pub struct Main {
     opened: Option<Arc<Opened>>,
     session: Option<Arc<Session>>,
-    /// Why the folder could not be opened or read again
     problem: Option<SharedString>,
-    /// The file that remembers the open project
-    last: Option<PathBuf>,
+    /// A problem that stays until the app starts again
+    notice: Option<SharedString>,
+    store: Store,
+    /// All workspaces, and which one is open
+    state: State,
+    /// Nobody has done anything in this workspace yet, so it says how to start
+    is_first: bool,
+    /// Where the next request is saved, unless somebody chooses another place
+    target: Option<String>,
     tree: Entity<TreeState>,
     /// What each request in the tree shows, by id. Folders are not in it.
     methods: Rc<HashMap<SharedString, Option<String>>>,
     closed: HashSet<SharedString>,
     selected: Option<SharedString>,
-    environment: Option<String>,
     /// shortcut: the last answer of every request stays in memory, limit them when people send many large ones
     answers: HashMap<SharedString, Answer>,
     sending: HashSet<SharedString>,
@@ -62,6 +82,13 @@ pub struct Main {
     /// The one that is being saved. One at a time, so each starts from what the last one wrote.
     saving: Option<(SharedString, Draft)>,
     stuck: BTreeMap<SharedString, Stuck>,
+    /// Stuck edits that somebody wants to have in the file, once it has been read again
+    retry: Vec<SharedString>,
+    jobs: VecDeque<Job>,
+    /// A save or a job is going on
+    is_working: bool,
+    /// The new ids of requests that were saved somewhere else
+    moved: HashMap<SharedString, SharedString>,
     /// Requests to send, and their environments, as soon as everything is saved
     waiting: Vec<(SharedString, Option<String>)>,
     /// Counts the saves. What was read before the last one is out of date.
@@ -75,8 +102,10 @@ pub struct Main {
 
 impl Main {
     pub fn new(
+        store: Store,
+        state: State,
         folder: Option<PathBuf>,
-        last: Option<PathBuf>,
+        problem: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -98,10 +127,7 @@ impl Main {
                 if let Some(id) = id.filter(|id| {
                     this.methods.contains_key(id) && this.selected.as_ref() != Some(id)
                 }) {
-                    this.selected = Some(id);
-                    this.save(window, cx);
-                    this.show_file(window, cx);
-                    this.show_answer(window, cx);
+                    this.choose(id, window, cx);
                 }
             }),
             cx.subscribe(&tree, |this, _, event, _| match event {
@@ -122,12 +148,15 @@ impl Main {
             opened: None,
             session: None,
             problem: None,
-            last,
+            notice: None,
+            store,
+            state,
+            is_first: false,
+            target: None,
             tree,
             methods: Rc::default(),
             closed: HashSet::new(),
             selected: None,
-            environment: None,
             answers: HashMap::new(),
             sending: HashSet::new(),
             tab: 0,
@@ -135,6 +164,10 @@ impl Main {
             unsaved: BTreeMap::new(),
             saving: None,
             stuck: BTreeMap::new(),
+            retry: Vec::new(),
+            jobs: VecDeque::new(),
+            is_working: false,
+            moved: HashMap::new(),
             waiting: Vec::new(),
             version: 0,
             pause: None,
@@ -144,82 +177,20 @@ impl Main {
             _subscriptions: subscriptions,
         };
         this.focus.focus(window, cx);
+        this.enter(window, cx);
+        this.notice = problem.map(Into::into);
         if let Some(folder) = folder {
-            this.open(folder, window, cx);
+            this.accept(vec![folder], window, cx);
         }
         this
     }
 
-    fn choose_folder(&mut self, _: &OpenFolder, window: &mut Window, cx: &mut Context<Self>) {
-        let options = PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some("Open".into()),
-        };
-        let chosen = cx.prompt_for_paths(options);
-        cx.spawn_in(window, async move |this, cx| {
-            if let Ok(Ok(Some(mut folders))) = chosen.await
-                && let Some(folder) = folders.pop()
-            {
-                this.update_in(cx, |this, window, cx| this.open(folder, window, cx))
-                    .ok();
-            }
-        })
-        .detach();
-    }
-
-    fn open(&mut self, folder: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.stuck.is_empty() {
-            let problem = "Save or discard your changes before you open another project.";
-            self.problem = Some(problem.into());
-            return cx.notify();
-        }
-        let read = cx
-            .background_executor()
-            .spawn(async move { (open(&folder), Session::new()) });
-        cx.spawn_in(window, async move |this, cx| {
-            let (opened, session) = read.await;
-            this.update_in(cx, |this, window, cx| {
-                match opened.and_then(|opened| Ok((opened, session?))) {
-                    Ok((opened, session)) => {
-                        this.save_now();
-                        this.remember(&opened);
-                        // Nothing of the project before may be sent to the servers of this one
-                        this.session = Some(Arc::new(session));
-                        this.answers.clear();
-                        this.sending.clear();
-                        this.waiting.clear();
-                        this.version += 1;
-                        this.closed.clear();
-                        this.selected = None;
-                        this.environment = None;
-                        this.show(opened, window, cx);
-                        this.tree.update(cx, |tree, cx| tree.focus(window, cx));
-                    }
-                    Err(problem) => this.problem = Some(problem.into()),
-                }
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
-    }
-
-    /// Opening it by hand next time is no reason to bother anyone, so this can fail quietly
-    fn remember(&self, opened: &Opened) {
-        if let (Some(last), Ok(folder)) = (&self.last, opened.folder.canonicalize()) {
-            last.parent().map(fs::create_dir_all);
-            fs::write(last, folder.as_os_str().as_encoded_bytes()).ok();
-        }
-    }
-
     fn read_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(opened), Some(session)) = (&self.opened, self.session.clone()) else {
+        let Some(session) = self.session.clone().filter(|_| self.opened.is_some()) else {
             return;
         };
-        let (folder, version) = (opened.folder.clone(), self.version);
-        let read = cx.background_executor().spawn(async move { open(&folder) });
+        let (space, version) = (self.space().clone(), self.version);
+        let read = cx.background_executor().spawn(async move { space.open() });
         cx.spawn_in(window, async move |this, cx| {
             let opened = read.await;
             this.update_in(cx, |this, window, cx| {
@@ -232,16 +203,8 @@ impl Main {
         .detach();
     }
 
-    fn take_over(
-        &mut self,
-        opened: Result<Opened, String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        match opened {
-            Ok(opened) => self.show(opened, window, cx),
-            Err(problem) => self.problem = Some(problem.into()),
-        }
+    fn take_over(&mut self, opened: Opened, window: &mut Window, cx: &mut Context<Self>) {
+        self.show(opened, window, cx);
         cx.notify();
     }
 
@@ -261,15 +224,18 @@ impl Main {
         }));
     }
 
-    /// Saves one request after the other, and then sends those that wait for it
+    /// Saves one request after the other, does what waits for that, and then sends
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(opened), Some(session)) = (self.opened.clone(), self.session.clone()) else {
             return;
         };
-        if self.saving.is_some() {
+        if self.is_working {
             return;
         }
         let Some((id, draft)) = self.unsaved.pop_first() else {
+            if let Some(job) = self.jobs.pop_front() {
+                return self.work(job, window, cx);
+            }
             for (id, environment) in std::mem::take(&mut self.waiting) {
                 if self.stuck.contains_key(&id) {
                     self.sending.remove(&id);
@@ -279,11 +245,13 @@ impl Main {
             }
             return;
         };
+        self.is_working = true;
         self.saving = Some((id.clone(), draft.clone()));
+        let space = self.space().clone();
         self.version += 1;
         let work = cx
             .background_executor()
-            .spawn(async move { (opened.save(&id, &draft), open(&opened.folder)) });
+            .spawn(async move { (opened.save(&id, &draft), space.open()) });
         cx.spawn_in(window, async move |this, cx| {
             let (saved, opened) = work.await;
             this.update_in(cx, |this, window, cx| {
@@ -293,6 +261,7 @@ impl Main {
                 let Some((id, draft)) = this.saving.take() else {
                     return;
                 };
+                this.is_working = false;
                 this.version += 1;
                 let problem = match saved {
                     Ok(true) => None,
@@ -314,26 +283,12 @@ impl Main {
 
     /// Puts the edits into the file as it is now, also when somebody else changed it
     fn save_anyway(&mut self, id: SharedString, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(opened), Some(session)) = (&self.opened, self.session.clone()) else {
-            return;
-        };
-        let Some(stuck) = self.stuck.remove(&id) else {
-            return;
-        };
-        self.unsaved.insert(id, stuck.draft);
-        let folder = opened.folder.clone();
-        let read = cx.background_executor().spawn(async move { open(&folder) });
-        cx.spawn_in(window, async move |this, cx| {
-            let opened = read.await;
-            this.update_in(cx, |this, window, cx| {
-                if this.is_open(&session) {
-                    this.take_over(opened, window, cx);
-                    this.save(window, cx);
-                }
-            })
-            .ok();
-        })
-        .detach();
+        // The file was read again when the edits got stuck, but it can have changed since then
+        let retry = id.clone();
+        if self.stuck.contains_key(&id) {
+            self.run(None, false, |_| Ok(None), window, cx);
+            self.retry.push(retry);
+        }
         cx.notify();
     }
 
@@ -343,17 +298,15 @@ impl Main {
         self.read_again(window, cx);
     }
 
-    /// Saves everything at once, for when the project closes. The files are read again first, so what another
+    /// Saves everything at once, for when the workspace closes. The files are read again first, so what another
     /// program wrote elsewhere in them stays.
     fn save_now(&mut self) {
-        let Some(opened) = &self.opened else { return };
         let mut edits = std::mem::take(&mut self.unsaved);
         if let Some((id, draft)) = self.saving.take() {
             edits.entry(id).or_insert(draft);
         }
-        if !edits.is_empty()
-            && let Ok(opened) = open(&opened.folder)
-        {
+        if self.opened.is_some() && !edits.is_empty() {
+            let opened = self.space().open();
             for (id, draft) in edits {
                 opened.save(&id, &draft).ok();
             }
@@ -370,14 +323,29 @@ impl Main {
     /// Takes over what is in the folder now, and keeps what is open and selected
     fn show(&mut self, opened: Opened, window: &mut Window, cx: &mut Context<Self>) {
         self.problem = None;
-        if self.opened.as_ref().is_some_and(|last| {
-            last.folder == opened.folder
-                && last.files == opened.files
-                && last.problems == opened.problems
-        }) {
+        for id in std::mem::take(&mut self.retry) {
+            if let Some(stuck) = self.stuck.remove(&id) {
+                self.unsaved.entry(id).or_insert(stuck.draft);
+            }
+        }
+        if self
+            .opened
+            .as_ref()
+            .is_some_and(|last| last.is_same(&opened))
+        {
             return;
         }
-        window.set_window_title(&opened.name);
+        if let Some(home) = opened.root(HOME) {
+            window.set_window_title(&home.name);
+            self.space_mut().name = home.name.clone();
+        }
+        // A planned project has its files now
+        for link in &mut self.space_mut().projects {
+            if link.folder.join("opencollection.yml").exists() {
+                link.new = None;
+            }
+        }
+        self.remember();
         let nodes = opened.nodes();
         self.opened = Some(Arc::new(opened));
         if nodes == self.nodes {
@@ -429,9 +397,7 @@ impl Main {
         let (Some(opened), Some(id)) = (self.opened.clone(), self.selected.clone()) else {
             return cx.notify();
         };
-        let text = opened
-            .path(&id)
-            .and_then(|path| opened.files.get(&path).cloned());
+        let text = opened.path(&id).and_then(|_| opened.text(&id).cloned());
         let text = text.unwrap_or_default();
         let saving = self.saving.iter().find(|(saving, _)| *saving == id);
         let stuck = self.stuck.get(&id).map(|stuck| &stuck.draft);
@@ -471,10 +437,36 @@ impl Main {
         cx.notify();
     }
 
+    /// Shows a request, and where it is in the sidebar
+    fn select(&mut self, id: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.methods.contains_key(&id) {
+            return;
+        }
+        self.tree.update(cx, |tree, cx| {
+            tree.reveal_item(&id, ScrollStrategy::Nearest, cx);
+            let index = tree.index_of(&id);
+            tree.set_selected_index(index, cx);
+        });
+        self.choose(id, window, cx);
+    }
+
+    fn choose(&mut self, id: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        if self.selected.as_ref() == Some(&id) {
+            return;
+        }
+        self.space_mut().selected = Some(id.to_string());
+        self.selected = Some(id);
+        self.remember();
+        self.save(window, cx);
+        self.show_file(window, cx);
+        self.show_answer(window, cx);
+    }
+
     /// The chosen environment, when the selected request has one with this name
     fn environment(&self) -> Option<String> {
         let names = self.opened.as_ref()?.environments(self.selected.as_ref()?);
-        self.environment.clone().filter(|name| names.contains(name))
+        let chosen = self.space().environment.clone();
+        chosen.filter(|name| names.contains(name))
     }
 
     fn send(&mut self, _: &Send, window: &mut Window, cx: &mut Context<Self>) {
@@ -497,42 +489,40 @@ impl Main {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (Some(opened), Some(session)) = (&self.opened, self.session.clone()) else {
+        let Some(session) = self.session.clone() else {
             return;
         };
-        let (folder, version) = (opened.folder.clone(), self.version);
+        let (space, version) = (self.space().clone(), self.version);
         let answer = {
             let (id, session) = (id.clone(), session.clone());
             cx.background_executor().spawn(async move {
                 // What is sent is what is in the file now
-                let opened = open(&folder)?;
+                let opened = space.open();
                 let answer = opened.send(&id, environment, &session);
-                Ok::<_, String>((opened, answer))
+                (opened, answer)
             })
         };
         cx.spawn_in(window, async move |this, cx| {
-            let answer = answer.await;
+            let (opened, answer) = answer.await;
             this.update_in(cx, |this, window, cx| {
                 if !this.is_open(&session) {
                     return;
                 }
+                // It can have been saved somewhere else in the meantime
+                let id = this.moved.get(&id).cloned().unwrap_or(id);
                 this.sending.remove(&id);
-                match answer {
-                    Ok((opened, answer)) => {
-                        this.tab = if answer.result.outcome == Outcome::Failed {
-                            2
-                        } else {
-                            0
-                        };
-                        this.answers.insert(id.clone(), answer);
-                        if this.version == version {
-                            this.show(opened, window, cx);
-                        }
-                        if this.selected.as_ref() == Some(&id) {
-                            this.show_answer(window, cx);
-                        }
-                    }
-                    Err(problem) => this.problem = Some(problem.into()),
+                this.is_first = false;
+                this.tab = if answer.result.outcome == Outcome::Failed {
+                    2
+                } else {
+                    0
+                };
+                this.answers.insert(id.clone(), answer);
+                if this.version == version {
+                    this.show(opened, window, cx);
+                }
+                if this.selected.as_ref() == Some(&id) {
+                    this.show_answer(window, cx);
                 }
                 cx.notify();
             })
@@ -574,31 +564,11 @@ impl Main {
         .detach();
     }
 
-    fn welcome(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        v_flex()
-            .size_full()
-            .items_center()
-            .justify_center()
-            .gap_3()
-            .child(div().text_xl().font_semibold().child("Open a project"))
-            .child(
-                div()
-                    .text_color(cx.theme().muted_foreground)
-                    .child("Choose a folder with a PingPong project or workspace."),
-            )
-            .child(
-                Button::new("open-folder")
-                    .primary()
-                    .label("Open Folder…")
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.choose_folder(&OpenFolder, window, cx)
-                    })),
-            )
-    }
-
     fn sidebar(&self, opened: &Opened, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let methods = self.methods.clone();
-        let problems = opened.problems.iter().map(|(path, problem)| {
+        let (main, problems) = (cx.entity().downgrade(), opened.problems());
+        let has_problems = !problems.is_empty();
+        let problems = problems.into_iter().map(|(path, problem)| {
             v_flex()
                 .child(div().font_medium().child(path.clone()))
                 .child(
@@ -607,47 +577,70 @@ impl Main {
                         .child(problem.clone()),
                 )
         });
+        let problems: Vec<_> = problems.collect();
+        let switcher = self.switcher(cx);
         v_flex()
             .size_full()
             .bg(cx.theme().sidebar)
             .child(
-                div()
-                    .px_3()
-                    .pt_3()
-                    .pb_2()
-                    .font_semibold()
-                    .truncate()
-                    .child(opened.name.clone()),
+                h_flex()
+                    .p_2()
+                    .gap_1()
+                    .child(div().flex_1().min_w_0().child(switcher))
+                    .child(library::plus("new-request").on_click(cx.listener(
+                        |this, _, window, cx| this.new_request(&NewRequest, window, cx),
+                    ))),
             )
-            .child(div().flex_1().min_h_0().px_1().child(tree(
-                &self.tree,
-                move |index, entry, _, _, cx| {
-                    let item = entry.item();
-                    let mark = match methods.get(&item.id) {
-                        Some(Some(method)) => method_label(method, cx).into_any_element(),
-                        Some(None) => div()
-                            .w(px(36.))
-                            .text_color(cx.theme().warning_foreground)
-                            .child(IconName::TriangleAlert)
-                            .into_any_element(),
-                        None if entry.is_expanded() => IconName::ChevronDown.into_any_element(),
-                        None => IconName::ChevronRight.into_any_element(),
-                    };
-                    ListItem::new(index)
-                        .h(px(28.))
-                        .py_0()
-                        .pl(px(8. + 14. * entry.depth() as f32))
-                        .child(
-                            h_flex()
-                                .h_full()
-                                .gap_2()
-                                .items_center()
-                                .child(mark)
-                                .child(div().truncate().child(item.label.clone())),
-                        )
-                },
-            )))
-            .when(!opened.problems.is_empty(), |sidebar| {
+            .child(
+                div().flex_1().min_h_0().px_1().child(
+                    tree(&self.tree, move |index, entry, _, _, cx| {
+                        let item = entry.item();
+                        let mark = match methods.get(&item.id) {
+                            Some(Some(method)) => method_label(method, cx).into_any_element(),
+                            Some(None) => div()
+                                .w(px(36.))
+                                .text_color(cx.theme().warning_foreground)
+                                .child(IconName::TriangleAlert)
+                                .into_any_element(),
+                            None if entry.is_expanded() => IconName::ChevronDown.into_any_element(),
+                            None => IconName::ChevronRight.into_any_element(),
+                        };
+                        ListItem::new(index)
+                            .h(px(28.))
+                            .py_0()
+                            .pl(px(8. + 14. * entry.depth() as f32))
+                            .child(
+                                h_flex()
+                                    .h_full()
+                                    .gap_2()
+                                    .items_center()
+                                    .child(mark)
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .truncate()
+                                            .child(item.label.clone()),
+                                    )
+                                    .when(is_draft(&item.id), |row| {
+                                        let color = cx.theme().muted_foreground;
+                                        row.child(
+                                            div()
+                                                .pr_1()
+                                                .text_xs()
+                                                .text_color(color)
+                                                .child("Not saved"),
+                                        )
+                                    }),
+                            )
+                    })
+                    .context_menu(move |_, entry, menu, _, cx| {
+                        let item = entry.item();
+                        Self::row_menu(&main, &item.id, &item.label, menu, cx)
+                    }),
+                ),
+            )
+            .when(has_problems, |sidebar| {
                 sidebar.child(
                     v_flex()
                         .id("problems")
@@ -695,7 +688,8 @@ impl Main {
                             .checked(choice == current)
                             .on_click(move |_, _, cx| {
                                 main.update(cx, |main, cx| {
-                                    main.environment = choice.clone();
+                                    main.space_mut().environment = choice.clone();
+                                    main.remember();
                                     cx.notify();
                                 })
                                 .ok();
@@ -726,6 +720,17 @@ impl Main {
                 div().flex_1().into_any_element()
             })
             .child(self.environment_picker(opened, id, cx))
+            .when(is_draft(id), |bar| {
+                bar.child(
+                    Button::new("save-request")
+                        .outline()
+                        .label("Save…")
+                        .tooltip_with_action("Save", &SaveRequest, None)
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.save_request(&SaveRequest, window, cx)
+                        })),
+                )
+            })
             .child(
                 Button::new("send")
                     .primary()
@@ -940,32 +945,39 @@ impl Render for Main {
             .size_full()
             .track_focus(&self.focus)
             .on_action(cx.listener(Self::choose_folder))
+            .on_action(cx.listener(Self::new_request))
+            .on_action(cx.listener(Self::save_request))
+            .on_action(
+                cx.listener(|this, _: &NewWorkspace, window, cx| this.ask_workspace(window, cx)),
+            )
+            .on_drop(cx.listener(|this, folders: &ExternalPaths, window, cx| {
+                this.accept(folders.paths().to_vec(), window, cx)
+            }))
             .on_action(cx.listener(Self::send))
             .on_action(cx.listener(Self::save_answer))
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .text_size(cx.theme().font_size)
             .children(
-                self.problem
-                    .clone()
+                self.notice
+                    .iter()
+                    .chain(&self.problem)
                     .map(|problem| message(problem.to_string(), cx)),
             )
             .children(self.questions(cx))
             .child(match opened {
-                None => self.welcome(cx).into_any_element(),
+                // Only for the blink of an eye
+                None => div().flex_1().into_any_element(),
                 Some(opened) => {
                     let content = match self.selected.clone() {
+                        Some(id) if self.is_first => self.start(&id, cx).into_any_element(),
                         Some(id) => self.request(&opened, &id, cx).into_any_element(),
                         None => v_flex()
                             .size_full()
                             .items_center()
                             .justify_center()
                             .text_color(cx.theme().muted_foreground)
-                            .child(if self.methods.is_empty() {
-                                "This project has no requests yet."
-                            } else {
-                                "Pick a request on the left."
-                            })
+                            .child("Pick a request on the left, or press ⌘N for a new one.")
                             .into_any_element(),
                     };
                     div()
@@ -1133,23 +1145,45 @@ mod tests {
         cx.run_until_parked();
     }
 
+    /// Starts the app. `app` is its own folder, and `folder` one that somebody opens.
     fn open_window(
-        folder: &TestFolder,
+        app: &TestFolder,
+        folder: Option<&TestFolder>,
         cx: &mut TestAppContext,
     ) -> (WindowHandle<Root>, Entity<Main>) {
         cx.update(|cx| {
             gpui_kit::init(cx);
             crate::use_colors(cx);
             crate::add_menus(cx);
+            cx.set_reduce_motion(true);
         });
+        let store = Store(app.0.canonicalize().unwrap());
+        let state = store.load().unwrap();
+        let folder = folder.map(|folder| folder.0.clone());
         let mut main = None;
         let window = cx.add_window(|window, cx| {
-            let view = cx.new(|cx| Main::new(Some(folder.0.clone()), None, window, cx));
+            let view = cx.new(|cx| Main::new(store, state, folder, None, window, cx));
             main = Some(view.clone());
             Root::new(view, window, cx)
         });
         wait(cx);
         (window, main.unwrap())
+    }
+
+    fn app() -> TestFolder {
+        TestFolder::new(&[("empty", "")])
+    }
+
+    fn id(folder: &TestFolder, path: &str) -> SharedString {
+        format!("{}|:{path}", folder.0.canonicalize().unwrap().display()).into()
+    }
+
+    fn focus_tree(window: WindowHandle<Root>, main: &Entity<Main>, cx: &mut TestAppContext) {
+        let tree = main.read_with(cx, |main, _| main.tree.clone());
+        cx.update_window(window.into(), |_, window, cx| {
+            tree.update(cx, |tree, cx| tree.focus(window, cx))
+        })
+        .unwrap();
     }
 
     #[gpui_kit::test]
@@ -1178,7 +1212,9 @@ mod tests {
                 &format!("variables:\n  - name: baseUrl\n    value: {address}\n"),
             ),
         ]);
-        let (window, main) = open_window(&folder, cx);
+        let app = app();
+        let (window, main) = open_window(&app, Some(&folder), cx);
+        focus_tree(window, &main, cx);
         let press = |keys: &[&str], cx: &mut TestAppContext| {
             cx.update_window(window.into(), |_, window, cx| {
                 window.render_frame(cx);
@@ -1189,10 +1225,9 @@ mod tests {
         };
 
         // Without an environment nothing can be sent, and the reason is shown
-        press(&["down"], cx);
         press(&["cmd-enter"], cx);
         main.read_with(cx, |main, cx| {
-            assert_eq!(main.selected.as_deref(), Some(":a.yml"));
+            assert_eq!(main.selected, Some(id(&folder, "a.yml")));
             assert!(
                 main.answer()
                     .unwrap()
@@ -1211,7 +1246,9 @@ mod tests {
                     .starts_with("info:\n  name: A")
             );
         });
-        main.update(cx, |main, _| main.environment = Some("dev".into()));
+        main.update(cx, |main, _| {
+            main.space_mut().environment = Some("dev".into())
+        });
         press(&["cmd-enter"], cx);
         main.read_with(cx, |main, cx| {
             assert_eq!(
@@ -1224,7 +1261,7 @@ mod tests {
         press(&["down", "down"], cx);
         press(&["cmd-enter"], cx);
         main.read_with(cx, |main, cx| {
-            assert_eq!(main.selected.as_deref(), Some(":sub/b.yml"));
+            assert_eq!(main.selected, Some(id(&folder, "sub/b.yml")));
             assert_eq!(
                 (&*main.body.read(cx).value(), main.tab),
                 ("{\n  \"b\": 2\n}", 2)
@@ -1265,12 +1302,13 @@ mod tests {
         .unwrap();
         wait(cx);
         main.read_with(cx, |main, _| {
-            assert!(main.selected.is_none() && main.methods.len() == 1)
+            assert!(main.selected.is_none() && !main.methods.contains_key(&id(&folder, "a.yml")))
         });
     }
     const REQUEST: &str = "# mine\ninfo:\n  name: A\n  type: http\nhttp:\n  method: GET\n  url: ADDRESS/a # here\n  headers:\n    - name: x-a\n      value: \"1\"\n";
 
     struct Editing<'a> {
+        _app: TestFolder,
         folder: TestFolder,
         window: WindowHandle<Root>,
         main: Entity<Main>,
@@ -1288,17 +1326,18 @@ mod tests {
                 ("a.yml", &file),
                 ("b.yml", &file.replace("name: A", "name: B")),
             ]);
-            let (window, main) = open_window(&folder, cx);
-            let mut this = Editing {
+            let app = app();
+            let (window, main) = open_window(&app, Some(&folder), cx);
+            focus_tree(window, &main, cx);
+            Editing {
+                _app: app,
                 folder,
                 window,
                 main,
                 asked,
                 address,
                 cx,
-            };
-            this.press("down");
-            this
+            }
         }
 
         fn press(&mut self, key: &str) {
@@ -1388,7 +1427,7 @@ mod tests {
         test.press("down");
         assert!(test.file("a.yml").contains("method: PUT"));
         test.main.read_with(test.cx, |main, cx| {
-            assert_eq!(main.selected.as_deref(), Some(":b.yml"));
+            assert_eq!(main.selected, Some(id(&test.folder, "b.yml")));
             assert_eq!(main.form.read(cx).draft.method, "GET");
         });
         assert_eq!(
@@ -1427,7 +1466,7 @@ mod tests {
             assert_eq!(test.file("a.yml"), others);
             test.press("cmd-enter");
             assert!(test.asked.lock().unwrap().is_empty());
-            let id = SharedString::from(":a.yml");
+            let id = id(&test.folder, "a.yml");
             test.main.read_with(test.cx, |main, cx| {
                 assert!(
                     main.stuck[&id].problem.contains("another program") && main.sending.is_empty()
@@ -1451,5 +1490,173 @@ mod tests {
             assert!(test.main.read_with(test.cx, |main, _| main.stuck.is_empty()
                 && main.unsaved.is_empty()));
         }
+    }
+    /// Somebody who opens the app for the first time
+    struct Newcomer<'a> {
+        app: TestFolder,
+        window: WindowHandle<Root>,
+        main: Entity<Main>,
+        cx: &'a mut TestAppContext,
+    }
+
+    impl<'a> Newcomer<'a> {
+        fn new(app: TestFolder, cx: &'a mut TestAppContext) -> Self {
+            let (window, main) = open_window(&app, None, cx);
+            Newcomer {
+                app,
+                window,
+                main,
+                cx,
+            }
+        }
+
+        fn act(&mut self, act: impl FnOnce(&mut Window, &mut App)) {
+            self.cx
+                .update_window(self.window.into(), |_, window, cx| {
+                    window.render_frame(cx);
+                    act(window, cx);
+                })
+                .unwrap();
+            wait(self.cx);
+        }
+
+        fn press(&mut self, key: &str) {
+            self.act(|window, cx| window.press(key, cx));
+        }
+
+        fn write(&mut self, text: &str) {
+            self.act(|window, cx| window.input(text, cx));
+        }
+
+        fn accept(&mut self, folder: PathBuf) {
+            let main = self.main.clone();
+            self.act(|window, cx| {
+                main.update(cx, |main, cx| main.accept(vec![folder], window, cx))
+            });
+        }
+
+        fn names(&self) -> Vec<String> {
+            self.main.read_with(self.cx, |main, _| {
+                main.nodes.iter().map(|node| node.name.clone()).collect()
+            })
+        }
+    }
+
+    #[gpui_kit::test]
+    fn sends_first_and_saves_later(cx: &mut TestAppContext) {
+        let (address, asked) = serve(|_| ("application/json", b"{}".to_vec()));
+        let mut test = Newcomer::new(app(), cx);
+        assert!(test.main.read_with(test.cx, |main, _| main.is_first));
+        assert_eq!(test.names(), ["New request"]);
+
+        // The cursor is in the address from the start
+        test.write(&format!("{address}/users"));
+        test.press("enter");
+        assert!(asked.lock().unwrap()[0].starts_with("GET /users "));
+        test.main.read_with(test.cx, |main, cx| {
+            assert!(!main.is_first && main.problem.is_none());
+            assert_eq!(&*main.body.read(cx).value(), "{}");
+        });
+
+        // The dialog suggests everything, so Return is enough
+        test.press("cmd-s");
+        test.write("Users");
+        test.press("enter");
+        assert_eq!(test.names(), ["My collection"]);
+        let saved = "home|collections/my-collection:users.yml";
+        test.main.read_with(test.cx, |main, _| {
+            assert_eq!(main.selected.as_deref(), Some(saved));
+            // Its response is still there
+            assert!(main.answer().is_some() && main.sending.is_empty() && main.unsaved.is_empty());
+        });
+
+        // The next start shows the same
+        let app = test.app;
+        let mut test = Newcomer::new(app, cx);
+        test.main.read_with(test.cx, |main, _| {
+            assert_eq!(main.selected.as_deref(), Some(saved));
+            assert!(!main.is_first);
+        });
+        test.press("cmd-n");
+        assert_eq!(test.names(), ["New request", "My collection"]);
+
+        // Something to type in is there again after the last one is gone
+        for _ in 0..2 {
+            let main = test.main.clone();
+            let gone = test
+                .main
+                .read_with(test.cx, |main, _| main.selected.clone().unwrap());
+            test.act(|window, cx| {
+                main.update(cx, |main, cx| main.delete(gone.to_string(), window, cx))
+            });
+            assert!(test.main.read_with(test.cx, |main, _| {
+                main.selected.as_ref().is_some_and(|id| is_draft(id))
+            }));
+        }
+    }
+
+    #[gpui_kit::test]
+    fn takes_any_folder(cx: &mut TestAppContext) {
+        let folder = TestFolder::new(&[
+            ("shop/docker-compose.yml", "services: {}\n"),
+            ("api/opencollection.yml", COLLECTION.1),
+            ("api/a.yml", REQUEST),
+        ]);
+        let mut test = Newcomer::new(app(), cx);
+        test.accept(folder.0.join("shop"));
+        assert_eq!(test.names(), ["New request", "shop"]);
+        assert!(
+            test.main
+                .read_with(test.cx, |main, _| main.problem.is_none() && !main.is_first)
+        );
+        assert!(!folder.0.join("shop/pingpong").exists());
+
+        // The dialog already suggests the new project
+        test.press("cmd-s");
+        test.write("Health");
+        test.press("enter");
+        assert!(folder.0.join("shop/pingpong/health.yml").is_file());
+        assert!(folder.0.join("shop/pingpong/opencollection.yml").is_file());
+
+        // A project shows its first request, and stays in the list for the next start
+        test.accept(folder.0.join("api"));
+        assert_eq!(test.names(), ["shop", "Shop"]);
+        assert!(test.main.read_with(test.cx, |main, _| {
+            main.selected.as_ref().unwrap().ends_with("api|:a.yml")
+        }));
+        let mut test = Newcomer::new(test.app, cx);
+        assert_eq!(test.names(), ["shop", "Shop"]);
+        // Choosing it again changes nothing
+        test.accept(folder.0.join("api"));
+        assert_eq!(test.names(), ["shop", "Shop"]);
+        test.accept(folder.0.join("nowhere"));
+        assert!(
+            test.main
+                .read_with(test.cx, |main, _| main.problem.is_some())
+        );
+    }
+
+    #[gpui_kit::test]
+    fn keeps_workspaces_apart(cx: &mut TestAppContext) {
+        let mut test = Newcomer::new(app(), cx);
+        test.write("http://localhost/one");
+        // Switching doesn't lose what was typed a moment ago
+        test.press("shift-cmd-n");
+        test.write("Work");
+        test.press("enter");
+        assert_eq!(test.names(), ["New request"]);
+        test.main.read_with(test.cx, |main, _| {
+            assert_eq!((main.state.active, &*main.space().name), (1, "Work"));
+            assert!(main.is_first && main.answers.is_empty());
+        });
+        let main = test.main.clone();
+        test.act(|window, cx| main.update(cx, |main, cx| main.switch_to(0, window, cx)));
+        assert_eq!(test.names(), ["localhost/one"]);
+        let test = Newcomer::new(test.app, cx);
+        assert_eq!(
+            test.main
+                .read_with(test.cx, |main, _| main.state.spaces.len()),
+            2
+        );
     }
 }

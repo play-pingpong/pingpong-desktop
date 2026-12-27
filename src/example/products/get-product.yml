@@ -1,0 +1,19 @@
+info:
+  name: Get product
+  type: http
+  seq: 2
+http:
+  method: GET
+  url: "{{shop_url}}/products/{{product_id}}"
+  auth: inherit
+runtime:
+  assertions:
+    - expression: res.status
+      operator: eq
+      value: "200"
+    - expression: res.body.id
+      operator: eq
+      value: "{{product_id}}"
+    - expression: res.body.price
+      operator: gt
+      value: "0"

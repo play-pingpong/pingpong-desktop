@@ -5463,6 +5463,7 @@ name = "pingpong-desktop"
 version = "0.1.0"
 dependencies = [
  "gpui-kit",
+ "objc2-foundation 0.3.2",
  "pingpong-core",
  "serde",
  "serde_json",

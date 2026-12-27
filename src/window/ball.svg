@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 130" width="560" height="130" fill="#fb4414">
+  <circle cx="30.3" cy="107.0" r="2.5" opacity="0.35"/>
+  <circle cx="43.0" cy="89.2" r="2.5" opacity="0.39"/>
+  <circle cx="55.6" cy="74.2" r="2.5" opacity="0.44"/>
+  <circle cx="68.3" cy="61.9" r="2.5" opacity="0.48"/>
+  <circle cx="81.0" cy="52.3" r="2.5" opacity="0.53"/>
+  <circle cx="93.7" cy="45.5" r="2.5" opacity="0.57"/>
+  <circle cx="106.3" cy="41.4" r="2.5" opacity="0.62"/>
+  <circle cx="119.0" cy="40.0" r="2.5" opacity="0.67"/>
+  <circle cx="131.7" cy="41.4" r="2.5" opacity="0.71"/>
+  <circle cx="144.3" cy="45.5" r="2.5" opacity="0.76"/>
+  <circle cx="157.0" cy="52.3" r="2.5" opacity="0.80"/>
+  <circle cx="169.7" cy="61.9" r="2.5" opacity="0.84"/>
+  <circle cx="182.4" cy="74.2" r="2.5" opacity="0.89"/>
+  <circle cx="195.0" cy="89.2" r="2.5" opacity="0.94"/>
+  <circle cx="207.7" cy="107.0" r="2.5" opacity="0.98"/>
+  <circle cx="220.1" cy="107.0" r="2.5" opacity="0.35"/>
+  <circle cx="232.2" cy="85.2" r="2.5" opacity="0.39"/>
+  <circle cx="244.3" cy="66.3" r="2.5" opacity="0.43"/>
+  <circle cx="256.4" cy="50.3" r="2.5" opacity="0.47"/>
+  <circle cx="268.6" cy="37.2" r="2.5" opacity="0.51"/>
+  <circle cx="280.7" cy="27.1" r="2.5" opacity="0.55"/>
+  <circle cx="292.8" cy="19.8" r="2.5" opacity="0.59"/>
+  <circle cx="304.9" cy="15.5" r="2.5" opacity="0.63"/>
+  <circle cx="317.0" cy="14.0" r="2.5" opacity="0.67"/>
+  <circle cx="329.1" cy="15.5" r="2.5" opacity="0.70"/>
+  <circle cx="341.2" cy="19.8" r="2.5" opacity="0.74"/>
+  <circle cx="353.3" cy="27.1" r="2.5" opacity="0.78"/>
+  <circle cx="365.4" cy="37.2" r="2.5" opacity="0.82"/>
+  <circle cx="377.6" cy="50.3" r="2.5" opacity="0.86"/>
+  <circle cx="389.7" cy="66.3" r="2.5" opacity="0.90"/>
+  <circle cx="401.8" cy="85.2" r="2.5" opacity="0.94"/>
+  <circle cx="413.9" cy="107.0" r="2.5" opacity="0.98"/>
+  <circle cx="436" cy="66" r="12"/>
+  <path d="M2 128h556" stroke="#8a8a8f" stroke-width="4" stroke-linecap="round"/>
+  <path d="M318 128V86" stroke="#8a8a8f" stroke-width="3" stroke-linecap="round"/>
+</svg>
