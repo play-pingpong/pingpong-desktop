@@ -11,7 +11,6 @@ use gpui_kit::component::button::*;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::DropdownMenu as _;
-use gpui_kit::component::tab::TabBar;
 use gpui_kit::component::tag::Tag;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, IconName, Selectable as _, Sizable as _,
@@ -32,6 +31,7 @@ use crate::run::{
     self, Control, Event, Item, MOST_DELAY, MOST_ROUNDS, MOST_TOGETHER, Outcome, PastRun, Plan,
     Setup, Target,
 };
+use crate::tabs::tab_row;
 
 pub const SETUP: usize = 0;
 pub const RESULTS: usize = 1;
@@ -850,25 +850,26 @@ impl Main {
             )
             .child(
                 h_flex()
+                    .h(px(36.))
+                    .flex_none()
                     .px_3()
                     .border_b_1()
                     .border_color(cx.theme().border)
-                    .child(
-                        TabBar::new("run-parts")
-                            .underline()
-                            .selected_index(screen.section)
-                            .on_click(cx.listener(move |this, index: &usize, window, cx| {
-                                let index = *index;
-                                let open = |screen: &mut Screen| {
-                                    screen.section = index;
-                                    if screen.past.take().is_some() {
-                                        screen.selected = None;
-                                    }
-                                };
-                                this.change_look(&owner, open, window, cx)
-                            }))
-                            .children(tabs),
-                    ),
+                    .child(tab_row(
+                        "run-parts",
+                        tabs,
+                        screen.section,
+                        cx.listener(move |this, index: &usize, window, cx| {
+                            let index = *index;
+                            let open = |screen: &mut Screen| {
+                                screen.section = index;
+                                if screen.past.take().is_some() {
+                                    screen.selected = None;
+                                }
+                            };
+                            this.change_look(&owner, open, window, cx)
+                        }),
+                    )),
             )
             .child(div().flex_1().min_h_0().child(content))
             .into_any_element()
@@ -1017,13 +1018,16 @@ impl Main {
             .children(what)
             .child(
                 h_flex()
+                    .gap_2()
                     .child(
                         div()
                             .flex_1()
+                            .min_w_0()
+                            .truncate()
                             .font_semibold()
                             .child("Requests, in the order they are sent"),
                     )
-                    .child(div().text_color(quiet).child(count)),
+                    .child(div().flex_none().text_color(quiet).child(count)),
             )
             .child(div().flex_1().min_h_0().child(requests));
 

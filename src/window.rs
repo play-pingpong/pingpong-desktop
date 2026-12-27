@@ -24,7 +24,6 @@ use gpui_kit::component::button::*;
 use gpui_kit::component::input::{EditorState, Input, InputEvent, InputState};
 use gpui_kit::component::list::ListItem;
 use gpui_kit::component::resizable::{h_resizable, resizable_panel};
-use gpui_kit::component::tab::TabBar;
 use gpui_kit::component::tree::{TreeEvent, TreeItem, TreeState, tree};
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, StyledExt as _, h_flex,
@@ -42,6 +41,7 @@ use crate::project::{
 };
 use crate::run::PastRun;
 use crate::space::{self, State, Store};
+use crate::tabs::tab_row;
 use crate::update;
 use library::Job;
 use response::Sending;
@@ -801,20 +801,18 @@ impl Main {
                 h_flex()
                     .h(px(40.))
                     .flex_none()
-                    .items_end()
                     .px(px(EDGE))
                     .border_b_1()
                     .border_color(cx.theme().border)
-                    .child(
-                        TabBar::new("lists")
-                            .underline()
-                            .selected_index(self.list as usize)
-                            .on_click(cx.listener(|this, index: &usize, window, cx| {
-                                let list = [List::History, List::Collections][*index];
-                                this.show_list(list, window, cx)
-                            }))
-                            .children(["History", "Collections"]),
-                    ),
+                    .child(tab_row(
+                        "lists",
+                        ["History", "Collections"],
+                        self.list as usize,
+                        cx.listener(|this, index: &usize, window, cx| {
+                            let list = [List::History, List::Collections][*index];
+                            this.show_list(list, window, cx)
+                        }),
+                    )),
             )
             .child(
                 h_flex()

@@ -10,6 +10,7 @@ mod project;
 mod rows;
 mod run;
 mod space;
+mod tabs;
 mod transfer;
 mod update;
 mod vault;

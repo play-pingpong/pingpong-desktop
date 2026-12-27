@@ -9,7 +9,6 @@ use gpui_kit::assets::IconName as Icons;
 use gpui_kit::component::button::*;
 use gpui_kit::component::input::Input;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
-use gpui_kit::component::tab::TabBar;
 use gpui_kit::component::{
     ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _, WindowExt as _, h_flex, v_flex,
 };
@@ -24,6 +23,7 @@ use crate::form::{CONTROL, editor};
 use crate::json::{self, Step};
 use crate::menu::row;
 use crate::project::{Answer, MOST_SHOWN, method_and_url, size};
+use crate::tabs::tab_row;
 
 const BODY: usize = 0;
 const HEADERS: usize = 1;
@@ -469,7 +469,7 @@ impl Main {
         let path = is_filtering.then(|| {
             v_flex()
                 .px_3()
-                .pb_2()
+                .py_2()
                 .gap_1()
                 .child(
                     Input::new(&self.path)
@@ -663,20 +663,23 @@ impl Main {
             .when(answer.incoming.is_some(), |view| {
                 view.child(
                     h_flex()
+                        .h(px(36.))
+                        .flex_none()
                         .px_3()
-                        .py_1()
+                        .border_b_1()
+                        .border_color(cx.theme().border)
                         .child(
-                            TabBar::new("parts")
-                                .underline()
-                                .small()
-                                .flex_1()
-                                .selected_index(selected.unwrap_or(0))
-                                .on_click(cx.listener(move |this, index: &usize, _, cx| {
+                            tab_row(
+                                "parts",
+                                names,
+                                selected.unwrap_or(0),
+                                cx.listener(move |this, index: &usize, _, cx| {
                                     this.tab = parts[*index].0;
                                     this.picked = None;
                                     cx.notify();
-                                }))
-                                .children(names),
+                                }),
+                            )
+                            .small(),
                         )
                         .child(
                             Button::new("copy-response")
