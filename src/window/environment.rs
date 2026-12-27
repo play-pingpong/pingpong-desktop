@@ -34,34 +34,7 @@ impl Main {
         let names = opened.environments(id);
         let current = self.environment();
         let main = cx.entity().downgrade();
-        // One of the collection and one of the project can have the same name, and both are in use then
-        let files = current.iter().flat_map(|name| {
-            opened
-                .environment_files(id, name)
-                .into_iter()
-                .rev()
-                .map(move |(root, path)| {
-                    let around = path.split("/environments/").next().filter(|it| *it != path);
-                    let around = around.and_then(|around| {
-                        root.collections
-                            .iter()
-                            .find(|collection| collection.path == around)
-                    });
-                    let label = match around {
-                        Some(collection) => format!("Edit {name} of {}…", collection.name),
-                        None => format!("Edit {name}…"),
-                    };
-                    let text = root.files.get(&path).cloned().unwrap_or_default();
-                    (
-                        label,
-                        Environment {
-                            root: root.key.clone(),
-                            file: Some((path, text)),
-                        },
-                    )
-                })
-        });
-        let files: Vec<_> = files.collect();
+        let files = self.edits(opened, current.as_slice());
         let new = self.new_environment();
         let color = match current {
             Some(_) => cx.theme().success_foreground,
@@ -109,6 +82,86 @@ impl Main {
                     }))
                 })
             })
+    }
+
+    /// The environments that can be changed, and what to call that
+    fn edits(&self, opened: &Opened, names: &[String]) -> Vec<(String, Environment)> {
+        let id = self.selected.as_deref().unwrap_or_default();
+        // One of the collection and one of the project can have the same name, and both are in use then
+        let files = names.iter().flat_map(|name| {
+            opened
+                .environment_files(id, name)
+                .into_iter()
+                .rev()
+                .map(move |(root, path)| {
+                    let around = path.split("/environments/").next().filter(|it| *it != path);
+                    let around = around.and_then(|around| {
+                        root.collections
+                            .iter()
+                            .find(|collection| collection.path == around)
+                    });
+                    let label = match around {
+                        Some(collection) => format!("Edit {name} of {}…", collection.name),
+                        None => format!("Edit {name}…"),
+                    };
+                    let text = root.files.get(&path).cloned().unwrap_or_default();
+                    (
+                        label,
+                        Environment {
+                            root: root.key.clone(),
+                            file: Some((path, text)),
+                        },
+                    )
+                })
+        });
+        files.collect()
+    }
+
+    /// At the bottom of the list, for all environments and not only the one in use
+    pub(super) fn environments_button(
+        &self,
+        opened: &Opened,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let names = opened.environments(self.selected.as_deref().unwrap_or_default());
+        let mut edits = self.edits(opened, &names);
+        edits.push(("New Environment…".into(), self.new_environment()));
+        let main = cx.entity().downgrade();
+        div()
+            .flex_none()
+            .p_1()
+            .border_t_1()
+            .border_color(cx.theme().border)
+            .child(
+                Button::new("environments")
+                    .ghost()
+                    .w_full()
+                    .accessibility_label("Environments")
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .gap_2()
+                            .child(Icon::new(Icons::Layers))
+                            .child(div().flex_1().child("Environments"))
+                            .child(IconName::ChevronRight),
+                    )
+                    .dropdown_menu(move |menu, _, _| {
+                        edits
+                            .iter()
+                            .cloned()
+                            .fold(menu, |menu, (label, environment)| {
+                                let main = main.clone();
+                                menu.item(PopupMenuItem::new(label).on_click(
+                                    move |_, window, cx| {
+                                        main.update(cx, |main, cx| {
+                                            main.edit_environment(environment.clone(), window, cx)
+                                        })
+                                        .ok();
+                                    },
+                                ))
+                            })
+                    }),
+            )
     }
 
     /// Where a new environment goes: into the project, or into the added folder of the selected request

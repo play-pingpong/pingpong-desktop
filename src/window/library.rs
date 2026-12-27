@@ -78,6 +78,7 @@ impl Main {
         self.closed.clear();
         self.nodes.clear();
         self.past = None;
+        self.loose = None;
         self.selected = None;
         self.target = None;
         self.is_working = false;
@@ -216,6 +217,9 @@ impl Main {
         }
         for (id, _) in self.waiting.iter_mut().filter(|(id, _)| *id == old) {
             *id = new.clone();
+        }
+        for tab in self.space_mut().tabs.iter_mut().filter(|tab| **tab == *old) {
+            *tab = new.to_string();
         }
         if self.selected.as_ref() == Some(&old) {
             self.selected = Some(new.clone());
@@ -426,6 +430,47 @@ impl Main {
                 this.go(|store, state| store.create(state, &name), window, cx);
             };
         self.ask_name("New project", "", "Create", create, window, cx);
+    }
+
+    pub(super) fn ask_collection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let create =
+            |this: &mut Self, name: String, window: &mut Window, cx: &mut Context<Self>| {
+                this.is_first = false;
+                let work =
+                    move |opened: &Opened| space::new_collection(opened, &name).map(|()| None);
+                this.run(None, false, work, window, cx);
+            };
+        self.ask_name("New collection", "", "Create", create, window, cx);
+    }
+
+    /// What can be added to the list
+    pub(super) fn adder(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let main = cx.entity().downgrade();
+        let can_grow = self.space().can_grow();
+        Button::new("add")
+            .outline()
+            .small()
+            .icon(IconName::Plus)
+            .accessibility_label("Add")
+            .dropdown_menu(move |menu, _, _| {
+                let (request, collection) = (main.clone(), main.clone());
+                menu.item(
+                    PopupMenuItem::new("New Request").on_click(move |_, window, cx| {
+                        request
+                            .update(cx, |main, cx| main.new_request(&NewRequest, window, cx))
+                            .ok();
+                    }),
+                )
+                .item(
+                    PopupMenuItem::new("New Collection…")
+                        .disabled(!can_grow)
+                        .on_click(move |_, window, cx| {
+                            collection
+                                .update(cx, |main, cx| main.ask_collection(window, cx))
+                                .ok();
+                        }),
+                )
+            })
     }
 
     fn rename_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -945,12 +990,4 @@ impl Render for SaveForm {
                     .then(|| Input::new(&self.collection).aria_label("Name of the collection")),
             )
     }
-}
-
-pub fn plus(id: &'static str) -> Button {
-    Button::new(id)
-        .ghost()
-        .small()
-        .icon(IconName::Plus)
-        .accessibility_label("New request")
 }

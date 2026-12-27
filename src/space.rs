@@ -68,6 +68,8 @@ pub struct Space {
     /// Folders from somewhere else that somebody added to it
     pub projects: Vec<Link>,
     pub selected: Option<String>,
+    /// The open requests
+    pub tabs: Vec<String>,
     pub environment: Option<String>,
 }
 
@@ -389,6 +391,13 @@ fn unlist(home: &Root, path: &str) -> Result<()> {
     change_workspace(home, |list| {
         list.retain(|entry| entry["path"].as_str().map(tidy) != Some(path));
     })
+}
+
+/// Makes an empty collection in the project
+pub fn new_collection(opened: &Opened, name: &str) -> Result<()> {
+    let home = opened.root(HOME).ok_or("No project is open")?;
+    let main = named(COLLECTION, name)?;
+    add_collection(home, name, &[("opencollection.yml", &main)]).map(drop)
 }
 
 /// Gives the project another name

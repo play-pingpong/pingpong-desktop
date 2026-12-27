@@ -469,6 +469,23 @@ pub fn short(url: &str) -> String {
     }
 }
 
+/// Without the server, as in the web app
+pub fn short_path(url: &str) -> String {
+    let url = url.trim();
+    let rest = match (url.split_once("://"), url.starts_with("{{")) {
+        (Some((_, rest)), _) => rest
+            .find(['/', '?', '#'])
+            .map_or("", |start| &rest[start..]),
+        (None, true) => url.split_once("}}").map_or(url, |(_, rest)| rest),
+        _ => url,
+    };
+    match (rest, url) {
+        ("" | "/", "") => "New request".into(),
+        ("" | "/", _) => url.into(),
+        _ => rest.into(),
+    }
+}
+
 /// As they are written in the file. Only GraphQL works without a method.
 pub fn method_and_url(request: &Request) -> (String, String) {
     let (method, url, usual) = match (&request.http, &request.graphql) {
@@ -551,6 +568,31 @@ impl Answer {
             shown: show(&incoming),
             incoming: Some(incoming),
         }
+    }
+
+    /// The body as it arrived, without making it nicer to read
+    pub fn received(&self) -> String {
+        let mut text = self
+            .incoming
+            .as_ref()
+            .map(Incoming::text)
+            .unwrap_or_default();
+        text.truncate(text.floor_char_boundary(MOST_SHOWN));
+        text
+    }
+
+    pub fn charset(&self) -> String {
+        let headers = self.incoming.iter().flat_map(|incoming| &incoming.headers);
+        let kind = headers.filter(|(name, _)| name.eq_ignore_ascii_case("content-type"));
+        let mut charset = kind.filter_map(|(_, value)| {
+            value
+                .to_uppercase()
+                .split_once("CHARSET=")
+                .map(|(_, it)| it.to_string())
+        });
+        let charset = charset.next_back().unwrap_or("UTF-8".into());
+        let charset = charset.split(';').next().unwrap_or_default();
+        charset.trim_matches(['"', '\'', ' ']).into()
     }
 
     pub fn without(id: &str, problem: String) -> Self {
