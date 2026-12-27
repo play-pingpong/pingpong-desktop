@@ -224,7 +224,7 @@ fn find_requests(opened: &Opened, nodes: &[Node], around: &str, found: &mut Vec<
 fn item(entry: &Entry) -> CommandItem {
     let item = CommandItem::new().label(entry.label.clone());
     let Some(method) = entry.method.clone() else {
-        return item.icon(Icon::new(entry.icon.clone()));
+        return item.icon(Icon::new(entry.icon));
     };
     let words = [method.clone(), entry.url.clone(), entry.place.clone()];
     let (label, place) = (entry.label.clone(), entry.place.clone());
