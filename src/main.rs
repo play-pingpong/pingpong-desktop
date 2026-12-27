@@ -1,4 +1,5 @@
 mod checks;
+mod curl;
 mod draft;
 mod form;
 mod history;

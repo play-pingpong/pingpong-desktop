@@ -8,8 +8,8 @@ pub type Entry = Map<String, Value>;
 /// The parts of a request that can be edited. The rest of the file isn't touched.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Draft {
-    /// `http`, or `graphql`
-    part: String,
+    /// `http` or `graphql`, or `request` for what a collection or folder gives to its requests
+    pub part: String,
     pub method: String,
     /// The query in it is what gets sent. `params` repeats it, as the format wants.
     url: String,
@@ -22,6 +22,8 @@ pub struct Draft {
     pub checks: Vec<Entry>,
     /// What is saved from the response
     pub saves: Vec<Entry>,
+    /// Of a collection or folder
+    pub variables: Vec<Entry>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -68,6 +70,10 @@ impl Draft {
             .get("info")
             .is_some_and(|info| info["type"] == "graphql");
         let part = if is_graphql { "graphql" } else { "http" };
+        Self::read_part(file, part)
+    }
+
+    pub fn read_part(file: &Map<String, Value>, part: &str) -> Self {
         let details = file.get(part).unwrap_or(&Value::Null);
         let of = |name: &str| details[name].as_str().unwrap_or_default().to_string();
         let runtime = file.get("runtime").unwrap_or(&Value::Null);
@@ -82,6 +88,7 @@ impl Draft {
             auth: details["auth"].clone(),
             checks: entries(&runtime["assertions"]),
             saves: entries(&runtime["actions"]),
+            variables: entries(&details["variables"]),
             body: match kind {
                 "json" | "text" | "xml" => Body::Text {
                     kind: kind.into(),
@@ -100,6 +107,7 @@ impl Draft {
         let is_named = |entry: &Entry| !text(entry, "name").trim().is_empty();
         draft.params.retain(is_named);
         draft.headers.retain(is_named);
+        draft.variables.retain(is_named);
         draft.saves.retain(|save| {
             let name = save.get("variable").and_then(|it| it["name"].as_str());
             name.is_some_and(|name| !name.is_empty())
@@ -113,7 +121,10 @@ impl Draft {
     /// Puts it into the file. What is the same as before stays exactly as it is written there.
     pub fn write(&self, file: &mut Map<String, Value>) {
         let new = self.without_unnamed();
-        let old = Draft::read(file);
+        let old = Draft::read_part(file, &new.part);
+        if new == old {
+            return;
+        }
         for (name, new, old) in [
             ("assertions", new.checks, old.checks),
             ("actions", new.saves, old.saves),
@@ -138,6 +149,9 @@ impl Draft {
             }
         }
         let details = file.entry(new.part).or_insert_with(|| json!({}));
+        if details.is_null() {
+            *details = json!({});
+        }
         let Some(details) = details.as_object_mut() else {
             return;
         };
@@ -150,6 +164,7 @@ impl Draft {
         for (name, new, old) in [
             ("params", new.params, old.params),
             ("headers", new.headers, old.headers),
+            ("variables", new.variables, old.variables),
         ] {
             if new.is_empty() && !old.is_empty() {
                 details.shift_remove(name);

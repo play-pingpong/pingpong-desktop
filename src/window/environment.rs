@@ -10,7 +10,7 @@ use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{
-    ActiveTheme as _, Icon, IconName, Selectable as _, Sizable as _, WindowExt as _, h_flex, v_flex,
+    ActiveTheme as _, Icon, IconName, Selectable as _, WindowExt as _, h_flex, v_flex,
 };
 use gpui_kit::*;
 use serde_json::Value;
@@ -18,6 +18,7 @@ use serde_json::Value;
 use super::library::{buttons, trash};
 use super::{Main, message};
 use crate::draft::{Entry, is_on, is_secret, new_entry, switch, text};
+use crate::form::CONTROL;
 use crate::project::{HOME, Opened, is_draft};
 use crate::space::{Environment, name_of_environment};
 use crate::vault::{self, Secrets};
@@ -41,6 +42,7 @@ impl Main {
             None => cx.theme().muted_foreground,
         };
         Button::new("environment")
+            .h(CONTROL)
             .ghost()
             .child(div().size_2().flex_none().rounded_full().bg(color))
             .child(
@@ -283,6 +285,7 @@ impl Main {
             let remove = old.clone().map(|(path, _)| {
                 let (main, form) = (main.clone(), form.clone());
                 Button::new("trash")
+                    .h(CONTROL)
                     .ghost()
                     .label("Move to Trash…")
                     .on_click(move |_, window, cx| {
@@ -614,7 +617,7 @@ impl Render for EnvironmentForm {
                 open.push(name.to_string());
             }
             let value = Input::new(&row.value)
-                .small()
+                .min_h(CONTROL)
                 .aria_label(format!("Value of {name}"))
                 .flex_1()
                 .min_w_0()
@@ -632,7 +635,7 @@ impl Render for EnvironmentForm {
                 )
                 .child(
                     Input::new(&row.name)
-                        .small()
+                        .min_h(CONTROL)
                         .aria_label(format!("Name of variable {}", index + 1))
                         .w(px(170.))
                         .flex_none()
@@ -645,8 +648,8 @@ impl Render for EnvironmentForm {
                 })
                 .child(
                     Button::new(("secret", index))
+                        .size(CONTROL)
                         .ghost()
-                        .small()
                         .icon(Icon::new(if is_hidden {
                             Icons::Lock
                         } else {
@@ -673,8 +676,8 @@ impl Render for EnvironmentForm {
                 )
                 .child(
                     Button::new(("remove", index))
+                        .size(CONTROL)
                         .ghost()
-                        .small()
                         .icon(IconName::Close)
                         .accessibility_label(format!("Remove {name}"))
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -688,7 +691,7 @@ impl Render for EnvironmentForm {
             .gap_2()
             .children(self.problem.clone().map(|problem| message(problem, cx)))
             .child(label("Name"))
-            .child(Input::new(&self.name).aria_label("Name of the environment").disabled(self.is_saving))
+            .child(Input::new(&self.name).min_h(CONTROL).aria_label("Name of the environment").disabled(self.is_saving))
             .child(div().h_1())
             .child(label("Variables"))
             .child(
@@ -701,9 +704,8 @@ impl Render for EnvironmentForm {
             )
             .child(
                 h_flex().child(
-                    Button::new("add-variable")
+                    Button::new("add-variable").h(CONTROL)
                         .ghost()
-                        .small()
                         .icon(IconName::Plus)
                         .label("Add variable")
                         .on_click(cx.listener(|this, _, window, cx| {

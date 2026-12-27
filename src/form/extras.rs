@@ -5,14 +5,12 @@ use std::collections::HashMap;
 use gpui_kit::component::button::*;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
-use gpui_kit::component::{
-    ActiveTheme as _, IconName, Sizable as _, StyledExt as _, h_flex, v_flex,
-};
+use gpui_kit::component::{ActiveTheme as _, IconName, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::{Value, json};
 
-use super::Form;
+use super::{CONTROL, Form};
 use crate::checks::{self, BODY, HEADER, KINDS, STATUS, TIME};
 use crate::draft::{Entry, text};
 use crate::window::message;
@@ -262,6 +260,7 @@ impl Form {
         let is_secret = matches!(field, Field::Auth(index) if FIELDS[index].4);
         Some(
             Input::new(&typed.input)
+                .min_h(CONTROL)
                 .aria_label(label)
                 .font_family(cx.theme().mono_font_family.clone())
                 .when(is_secret, |input| input.mask_toggle()),
@@ -280,6 +279,7 @@ impl Form {
         let shown = choices.iter().find(|(value, _)| *value == current);
         let shown = shown.map_or(current.clone(), |(_, name)| name.clone());
         Button::new(id)
+            .h(CONTROL)
             .outline()
             .dropdown_caret(true)
             .accessibility_label(format!("{label}: {shown}"))
@@ -304,12 +304,17 @@ impl Form {
         let quiet = cx.theme().muted_foreground;
         let auth = &self.draft.auth;
         let current = kind(auth).to_string();
-        let choices = TYPES.map(|(value, name)| (value.to_string(), name.to_string()));
+        let is_settings = self.is_settings();
+        // A collection or folder without its own leaves it to what is around it
+        let choices = TYPES
+            .iter()
+            .filter(|(value, _)| !is_settings || *value != "inherit");
+        let choices = choices.map(|(value, name)| (value.to_string(), name.to_string()));
         let types = Self::picker(
             "auth-type",
             "Type of authorization".into(),
             current.clone(),
-            choices.into(),
+            choices.collect(),
             |form, kind| {
                 if kind == self::kind(&form.draft.auth) {
                     return;
@@ -356,6 +361,7 @@ impl Form {
             )
         });
         let note = match current.as_str() {
+            "" if is_settings => Some("Nothing is set here."),
             "" => Some("The request is sent without a login."),
             "inherit" => Some(
                 "It uses the login of its folder, or else of its collection. In a request that isn't saved yet, there is none.",
@@ -396,8 +402,8 @@ impl Form {
         let quiet = cx.theme().muted_foreground;
         let remove = |id: &'static str, index: usize, label: String| {
             Button::new((id, index))
+                .size(CONTROL)
                 .ghost()
-                .small()
                 .icon(IconName::Close)
                 .accessibility_label(label)
         };
@@ -546,8 +552,8 @@ impl Form {
         }
         let add = |id: &'static str, label: &'static str| {
             Button::new(id)
+                .h(CONTROL)
                 .outline()
-                .small()
                 .icon(IconName::Plus)
                 .label(label)
         };

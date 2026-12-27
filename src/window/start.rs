@@ -7,6 +7,7 @@ use gpui_kit::component::{ActiveTheme as _, IconName, StyledExt as _, h_flex, v_
 use gpui_kit::*;
 
 use super::{Main, OpenFolder, Send};
+use crate::form::CONTROL;
 use crate::space;
 
 static BALL: LazyLock<Arc<Image>> = LazyLock::new(|| {
@@ -67,7 +68,7 @@ impl Main {
                 )
                 .child(
                     h_flex().gap_2().child(address).child(
-                        Button::new("send")
+                        Button::new("send").h(CONTROL)
                             .primary()
                             .label("Send")
                             .loading(self.sending.contains(id))

@@ -8,12 +8,12 @@ use gpui_kit::component::button::*;
 use gpui_kit::component::dialog::{DialogAction, DialogClose, DialogFooter};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
-use gpui_kit::component::{
-    ActiveTheme as _, IconName, Sizable as _, StyledExt as _, WindowExt as _, v_flex,
-};
+use gpui_kit::component::{ActiveTheme as _, IconName, StyledExt as _, WindowExt as _, v_flex};
 use gpui_kit::*;
 
 use super::{Main, NewRequest, OpenFolder, SaveRequest};
+use crate::draft::Body;
+use crate::form::CONTROL;
 use crate::project::{HOME, Kind, Node, Opened, Session, is_draft, join, name_of, short};
 use crate::space::{self, Found, Link, Space, State, Store, Target, look_at};
 
@@ -96,7 +96,7 @@ impl Main {
                 this.show(opened, window, cx);
                 this.is_first = this.nodes.is_empty();
                 let last = this.space().selected.clone().map(SharedString::from);
-                let last = last.filter(|id| this.methods.contains_key(id));
+                let last = last.filter(|id| this.is_known(id));
                 match last.or_else(|| first(&this.nodes)) {
                     Some(id) => this.select(id, window, cx),
                     None => this.run(
@@ -448,8 +448,8 @@ impl Main {
         let main = cx.entity().downgrade();
         let can_grow = self.space().can_grow();
         Button::new("add")
+            .size(CONTROL)
             .outline()
-            .small()
             .icon(IconName::Plus)
             .accessibility_label("Add")
             .dropdown_menu(move |menu, _, _| {
@@ -757,7 +757,7 @@ impl Main {
             dialog
                 .title(title)
                 .w(px(420.))
-                .child(Input::new(&input).aria_label("Name"))
+                .child(Input::new(&input).min_h(CONTROL).aria_label("Name"))
                 .footer(buttons(action, None))
                 .on_ok(move |_, window, cx| {
                     let name = name.read(cx).value().trim().to_string();
@@ -786,8 +786,11 @@ impl Main {
 
     pub(super) fn delete(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
         // What was typed in it goes with it. A collection starts the ids of everything in it.
-        let is_in =
-            |other: &SharedString| *other == *id || (id.ends_with(':') && other.starts_with(&id));
+        let is_in = |other: &SharedString| {
+            *other == *id
+                || (id.ends_with(':') && other.starts_with(&id))
+                || other.starts_with(&format!("{id}/"))
+        };
         self.unsaved.retain(|other, _| !is_in(other));
         self.stuck.retain(|other, _| !is_in(other));
         if let Some(collection) = id.strip_prefix("home|").and_then(|id| id.strip_suffix(':')) {
@@ -800,6 +803,53 @@ impl Main {
             window,
             cx,
         );
+    }
+
+    fn ask_folder(&mut self, place: String, window: &mut Window, cx: &mut Context<Self>) {
+        let create =
+            move |this: &mut Self, name: String, window: &mut Window, cx: &mut Context<Self>| {
+                let place = place.clone();
+                let work =
+                    move |opened: &Opened| space::new_folder(opened, &place, &name).map(|()| None);
+                this.run(None, false, work, window, cx);
+            };
+        self.ask_name("New folder", "", "Create", create, window, cx);
+    }
+
+    /// Opens what a collection or folder gives to its requests
+    pub(super) fn open_settings(
+        &mut self,
+        id: String,
+        name: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let work = move |opened: &Opened| space::settings(opened, &id, &name).map(Some);
+        self.run(None, false, work, window, cx);
+    }
+
+    pub(super) fn copy_curl(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(opened) = &self.opened else { return };
+        let edited = self.unsaved.get(id).cloned();
+        let Some(draft) = edited.or_else(|| opened.draft(id)) else {
+            return;
+        };
+        if draft.body == Body::Other {
+            self.problem = Some("The body of this request can't be written as cURL yet.".into());
+            return cx.notify();
+        }
+        let (headers, auth) = opened.around(id);
+        let is_oauth = |auth: &serde_json::Value| auth["type"] == "oauth2";
+        let has_oauth = is_oauth(&draft.auth)
+            || (draft.auth == "inherit" && auth.as_ref().is_some_and(is_oauth));
+        let command = crate::curl::write(&draft, &headers, auth.as_ref());
+        cx.write_to_clipboard(ClipboardItem::new_string(command));
+        let text = if has_oauth {
+            "Copied as cURL, without the OAuth 2.0 login."
+        } else {
+            "Copied as cURL."
+        };
+        window.push_notification(text, cx);
     }
 
     /// The menu of a row in the sidebar
@@ -819,6 +869,7 @@ impl Main {
             return menu;
         };
         let found = opened.find(id);
+        let is_found = found.is_some();
         let key = id.split('|').next().unwrap_or_default().to_string();
         let item = |label: &'static str, act: Act| {
             let main = main.clone();
@@ -835,7 +886,17 @@ impl Main {
         let others: Vec<_> = others
             .map(|(index, space)| (index, space.name.clone()))
             .collect();
+        // The folders that a request can move into
+        let around = id
+            .rsplit_once(['/', ':'])
+            .map(|(around, _)| &id[..around.len()]);
+        let places = opened
+            .places()
+            .into_iter()
+            .filter(|(place, _)| Some(place.strip_suffix(':').unwrap_or(place)) != around);
+        let places: Vec<_> = places.filter(|_| is_request && !is_draft(id)).collect();
         let is_collection = id.ends_with(':');
+        let is_folder = !is_request && !is_collection;
         let is_linked = key != HOME && !is_draft(id);
         let path =
             found.map(|(root, collection, path)| root.folder.join(&collection.path).join(path));
@@ -852,22 +913,74 @@ impl Main {
                     main.new_request(&NewRequest, window, cx);
                 }),
             ));
+            if is_found {
+                let place = id.to_string();
+                let (settings, name) = (id.to_string(), name.to_string());
+                menu = menu
+                    .item(item(
+                        "New Folder…",
+                        Box::new(move |main, window, cx| {
+                            main.ask_folder(place.clone(), window, cx)
+                        }),
+                    ))
+                    .item(item(
+                        "Settings",
+                        Box::new(move |main, window, cx| {
+                            main.open_settings(settings.clone(), name.clone(), window, cx)
+                        }),
+                    ));
+            }
         }
         if is_draft(id) {
             menu = menu.item(item(
                 "Save…",
                 Box::new(|main, window, cx| main.save_request(&SaveRequest, window, cx)),
             ));
-        } else if (is_request || is_collection)
-            && path
-                .as_ref()
-                .is_some_and(|path| path.is_file() || path.join("opencollection.yml").is_file())
-        {
+        } else if path.as_ref().is_some_and(|path| {
+            is_folder || path.is_file() || path.join("opencollection.yml").is_file()
+        }) {
             let (id, name) = (id.to_string(), name.to_string());
             menu = menu.item(item(
                 "Rename…",
                 Box::new(move |main, window, cx| main.ask_rename(id.clone(), &name, window, cx)),
             ));
+        }
+        if is_request {
+            let (copied, command) = (id.to_string(), id.to_string());
+            menu = menu
+                .item(item(
+                    "Duplicate",
+                    Box::new(move |main, window, cx| {
+                        let id = copied.clone();
+                        let work = move |opened: &Opened| space::duplicate(opened, &id).map(Some);
+                        main.run(None, false, work, window, cx)
+                    }),
+                ))
+                .item(item(
+                    "Copy as cURL",
+                    Box::new(move |main, window, cx| main.copy_curl(&command, window, cx)),
+                ));
+        }
+        if !places.is_empty() {
+            let (main, id) = (main.clone(), id.to_string());
+            menu = menu.submenu("Move to", window, cx, move |menu, _, _| {
+                let menu = menu.scrollable(true).max_h(px(320.));
+                places.iter().fold(menu, |menu, (place, name)| {
+                    let (main, id, place) = (main.clone(), id.clone(), place.clone());
+                    let item = PopupMenuItem::new(name.clone());
+                    menu.item(item.on_click(move |_, window, cx| {
+                        let (id, place) = (id.clone(), place.clone());
+                        main.update(cx, |main, cx| {
+                            let moves = Some(id.clone().into());
+                            let work = move |opened: &Opened| {
+                                space::move_request(opened, &id, &place).map(Some)
+                            };
+                            main.run(moves, false, work, window, cx)
+                        })
+                        .ok();
+                    }))
+                })
+            });
         }
         if let Some(path) = path.filter(|_| !is_draft(id)) {
             menu = menu.item(
@@ -898,7 +1011,7 @@ impl Main {
                 "Remove from Project",
                 Box::new(move |main, window, cx| main.unlink(&key, window, cx)),
             ));
-        } else if is_request || can_move {
+        } else if is_request || is_folder || can_move {
             let id = id.to_string();
             menu = menu.separator().item(item(
                 "Move to Trash",
@@ -920,8 +1033,8 @@ fn first(nodes: &[Node]) -> Option<SharedString> {
 pub fn buttons(action: &'static str, other: Option<Button>) -> DialogFooter {
     DialogFooter::new()
         .children(other)
-        .child(DialogClose::new().trigger(|button| button.outline().label("Cancel")))
-        .child(DialogAction::new().child(Button::new("ok").primary().label(action)))
+        .child(DialogClose::new().trigger(|button| button.h(CONTROL).outline().label("Cancel")))
+        .child(DialogAction::new().child(Button::new("ok").h(CONTROL).primary().label(action)))
 }
 
 struct SaveForm {
@@ -948,6 +1061,7 @@ impl Render for SaveForm {
         let places = self.places.clone();
         let new = self.can_grow.then(|| (None, NEW.to_string()));
         let place = Button::new("place")
+            .h(CONTROL)
             .outline()
             .dropdown_caret(true)
             .label(label.unwrap_or_else(|| NEW.into()))
@@ -980,14 +1094,18 @@ impl Render for SaveForm {
         v_flex()
             .gap_2()
             .child(label("Name", cx))
-            .child(Input::new(&self.name).aria_label("Name of the request"))
+            .child(
+                Input::new(&self.name)
+                    .min_h(CONTROL)
+                    .aria_label("Name of the request"),
+            )
             .child(div().h_1())
             .child(label("Collection", cx))
             .child(place)
-            .children(
-                self.place
-                    .is_none()
-                    .then(|| Input::new(&self.collection).aria_label("Name of the collection")),
-            )
+            .children(self.place.is_none().then(|| {
+                Input::new(&self.collection)
+                    .min_h(CONTROL)
+                    .aria_label("Name of the collection")
+            }))
     }
 }

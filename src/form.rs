@@ -10,7 +10,7 @@ use gpui_kit::component::input::{Editor, EditorState, Input, InputEvent, InputSt
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::tab::TabBar;
 use gpui_kit::component::{
-    ActiveTheme as _, IconName, Sizable as _, StyledExt as _, h_flex, v_flex,
+    ActiveTheme as _, IconName, Sizable as _, StyledExt as _, WindowExt as _, h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -19,6 +19,10 @@ use serde_json::Value;
 
 use crate::draft::{Body, Draft, Entry, is_on, is_secret, new_entry, switch, text};
 use crate::window::{message, method_color};
+
+/// Everything that somebody types in or chooses with, and what stands beside it, has the same height.
+/// A field of one line only takes it as `min_h`.
+pub const CONTROL: Pixels = px(32.);
 
 const METHODS: [&str; 7] = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"];
 /// The type in the file, and what people call it
@@ -40,8 +44,22 @@ enum List {
     Params,
     Headers,
     Fields,
+    /// Of a collection or folder
+    Variables,
 }
-const LISTS: [List; 3] = [List::Params, List::Headers, List::Fields];
+const LISTS: [List; 4] = [List::Params, List::Headers, List::Fields, List::Variables];
+
+/// The parts of the form, as the tabs name them
+#[derive(Clone, Copy, PartialEq)]
+enum Section {
+    Params,
+    Auth,
+    Headers,
+    Variables,
+    Body,
+    After,
+    File,
+}
 
 /// The inputs of one entry, at the same place as the entry in the draft
 struct Row {
@@ -55,7 +73,7 @@ pub struct Form {
     pub id: Option<SharedString>,
     pub draft: Draft,
     url: Entity<InputState>,
-    rows: [Vec<Row>; 3],
+    rows: [Vec<Row>; 4],
     body: Entity<EditorState>,
     /// The fields of a form while another type of body is chosen
     fields: Vec<Entry>,
@@ -65,7 +83,9 @@ pub struct Form {
     inputs: extras::Inputs,
     /// The file as it is saved
     pub file: Entity<EditorState>,
-    section: usize,
+    section: Section,
+    /// The one for collections and folders, which have other parts
+    settings_section: Section,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -73,8 +93,10 @@ impl EventEmitter<FormEvent> for Form {}
 
 impl Form {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let url =
-            cx.new(|cx| InputState::new(window, cx).placeholder("https://api.example.com/users"));
+        let url = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("https://api.example.com, or paste a cURL command")
+        });
         let body = cx.new(|cx| EditorState::new(window, cx).language("json"));
         let subscriptions =
             vec![
@@ -82,6 +104,9 @@ impl Form {
                     match event {
                         InputEvent::Change => {
                             let text = url.read(cx).value();
+                            if crate::curl::is_curl(&text) && this.draft.part != "graphql" {
+                                return this.paste_curl(&text, window, cx);
+                            }
                             this.draft.set_url(&text);
                             this.changed(Some(url.entity_id()), window, cx);
                         }
@@ -113,9 +138,22 @@ impl Form {
             auths: HashMap::new(),
             inputs: HashMap::new(),
             file: cx.new(|cx| EditorState::new(window, cx).language("yaml")),
-            section: 0,
+            section: Section::Params,
+            settings_section: Section::Auth,
             _subscriptions: subscriptions,
         }
+    }
+
+    fn paste_curl(&mut self, command: &str, window: &mut Window, cx: &mut Context<Self>) {
+        match crate::curl::read(command, &mut self.draft) {
+            Ok(()) => self.changed(None, window, cx),
+            // The command stays in the field, so nothing that was pasted is lost
+            Err(problem) => window.push_notification(problem, cx),
+        }
+    }
+
+    pub(crate) fn is_settings(&self) -> bool {
+        self.draft.part == "request"
     }
 
     /// Shows another request, or this one as it is now in its file
@@ -138,6 +176,7 @@ impl Form {
         match (list, &self.draft.body) {
             (List::Params, _) => self.draft.params(),
             (List::Headers, _) => &self.draft.headers,
+            (List::Variables, _) => &self.draft.variables,
             (List::Fields, Body::Form(fields)) => fields,
             _ => &[],
         }
@@ -147,6 +186,7 @@ impl Form {
         match (list, &mut self.draft.body) {
             (List::Params, _) => self.draft.change_params(change),
             (List::Headers, _) => change(&mut self.draft.headers),
+            (List::Variables, _) => change(&mut self.draft.variables),
             (List::Fields, Body::Form(fields)) => change(fields),
             _ => {}
         }
@@ -301,7 +341,7 @@ impl Form {
         h_flex()
             .flex_1()
             .min_w_0()
-            .h(px(32.))
+            .h(CONTROL)
             .pl_1()
             .border_1()
             .border_color(cx.theme().input)
@@ -321,6 +361,7 @@ impl Form {
             List::Params => ("Add parameter", "parameter", "Key"),
             List::Headers => ("Add header", "header", "Name"),
             List::Fields => ("Add field", "field", "Name"),
+            List::Variables => ("Add variable", "variable", "Name"),
         };
         let border = cx.theme().border;
         let quiet = cx.theme().muted_foreground;
@@ -329,7 +370,8 @@ impl Form {
         let table_row = |on: AnyElement, name: AnyElement, value: AnyElement| {
             let cell = || h_flex().h_full().border_l_1().border_color(border);
             h_flex()
-                .h(px(34.))
+                // With the line above it
+                .h(CONTROL + px(1.))
                 .border_t_1()
                 .border_color(border)
                 .child(h_flex().w(px(36.)).flex_none().justify_center().child(on))
@@ -444,8 +486,8 @@ impl Form {
             .find(|(kind, _)| *kind == current)
             .map_or("No body", |(_, label)| label);
         let kinds = Button::new("body-type")
+            .h(CONTROL)
             .outline()
-            .small()
             .dropdown_caret(true)
             .label(label)
             .dropdown_menu(move |menu, _, _| {
@@ -490,17 +532,35 @@ impl Render for Form {
             0 => String::new(),
             count => format!(" {count}"),
         };
-        let tabs = [
-            format!("Params{}", count(List::Params)),
-            format!("Auth{}", if self.has_auth() { " •" } else { "" }),
-            format!("Headers{}", count(List::Headers)),
-            "Body".into(),
-            match self.draft.checks.len() + self.draft.saves.len() {
-                0 => "After response".into(),
-                count => format!("After response {count}"),
-            },
-            "File".into(),
-        ];
+        let after = match self.draft.checks.len() + self.draft.saves.len() {
+            0 => String::new(),
+            count => format!(" {count}"),
+        };
+        let auth = if self.has_auth() { " •" } else { "" };
+        let auth = (Section::Auth, format!("Auth{auth}"));
+        let headers = (Section::Headers, format!("Headers{}", count(List::Headers)));
+        let file = (Section::File, "File".to_string());
+        let is_settings = self.is_settings();
+        let tabs = if is_settings {
+            let variables = format!("Variables{}", count(List::Variables));
+            vec![auth, headers, (Section::Variables, variables), file]
+        } else {
+            vec![
+                (Section::Params, format!("Params{}", count(List::Params))),
+                auth,
+                headers,
+                (Section::Body, "Body".into()),
+                (Section::After, format!("After response{after}")),
+                file,
+            ]
+        };
+        let section = if is_settings {
+            self.settings_section
+        } else {
+            self.section
+        };
+        let (sections, tabs): (Vec<_>, Vec<_>) = tabs.into_iter().unzip();
+        let selected = sections.iter().position(|other| *other == section);
         v_flex()
             .size_full()
             .child(
@@ -515,21 +575,26 @@ impl Render for Form {
                             .underline()
                             .small()
                             .flex_1()
-                            .selected_index(self.section)
-                            .on_click(cx.listener(|this, index: &usize, _, cx| {
-                                this.section = *index;
+                            .selected_index(selected.unwrap_or_default())
+                            .on_click(cx.listener(move |this, index: &usize, _, cx| {
+                                if this.is_settings() {
+                                    this.settings_section = sections[*index];
+                                } else {
+                                    this.section = sections[*index];
+                                }
                                 cx.notify();
                             }))
                             .children(tabs),
                     ),
             )
-            .child(div().flex_1().min_h_0().map(|view| match self.section {
-                0 => view.child(self.list(List::Params, cx)),
-                1 => view.child(self.auth(cx)),
-                2 => view.child(self.list(List::Headers, cx)),
-                3 => view.child(self.body(cx)),
-                4 => view.child(self.after(cx)),
-                _ => view.child(editor(&self.file, "Request file").readonly(true)),
+            .child(div().flex_1().min_h_0().map(|view| match section {
+                Section::Params => view.child(self.list(List::Params, cx)),
+                Section::Auth => view.child(self.auth(cx)),
+                Section::Headers => view.child(self.list(List::Headers, cx)),
+                Section::Variables => view.child(self.list(List::Variables, cx)),
+                Section::Body => view.child(self.body(cx)),
+                Section::After => view.child(self.after(cx)),
+                Section::File => view.child(editor(&self.file, "File").readonly(true)),
             }))
     }
 }

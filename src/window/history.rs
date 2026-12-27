@@ -12,7 +12,7 @@ use pingpong_core::{Outcome, StepResult};
 
 use super::library::Job;
 use super::{List, Main, Results, method_label};
-use crate::form::editor;
+use crate::form::{CONTROL, editor};
 use crate::history::{self, Past, moment};
 use crate::project::{Answer, short_path};
 use crate::space;
@@ -149,8 +149,8 @@ impl Main {
         let (main, current) = (cx.entity().downgrade(), self.results);
         let is_empty = self.history.is_empty();
         Button::new("results")
+            .size(CONTROL)
             .outline()
-            .small()
             .icon(Icon::new(Icons::Funnel))
             .selected(current != Results::All)
             .accessibility_label("Show only some")
@@ -323,18 +323,21 @@ impl Main {
             )
             .child(
                 Button::new("delete-past")
+                    .h(CONTROL)
                     .ghost()
                     .label("Delete")
                     .on_click(cx.listener(|this, _, window, cx| this.delete_past(window, cx))),
             )
             .child(
                 Button::new("open-past")
+                    .h(CONTROL)
                     .outline()
                     .label("Open request")
                     .on_click(cx.listener(|this, _, window, cx| this.open_past(false, window, cx))),
             )
             .child(
                 Button::new("send-past")
+                    .h(CONTROL)
                     .primary()
                     .label("Send again")
                     .on_click(cx.listener(|this, _, window, cx| this.open_past(true, window, cx))),
