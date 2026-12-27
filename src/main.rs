@@ -3,16 +3,19 @@ mod form;
 mod json;
 mod project;
 mod space;
+mod vault;
 mod window;
 
+use std::borrow::Cow;
 use std::path::PathBuf;
 
+use gpui_kit::assets::Assets;
 use gpui_kit::component::input::{Copy, Cut, Paste, Redo, Search, SelectAll, Undo};
 use gpui_kit::component::{Theme, ThemeRegistry};
 use gpui_kit::*;
 
 use space::Store;
-use window::{Main, NewRequest, NewWorkspace, OpenFolder, SaveAnswer, SaveRequest, Send};
+use window::{Main, NewProject, NewRequest, OpenFolder, SaveAnswer, SaveRequest, Send};
 
 actions!(
     pingpong,
@@ -29,6 +32,24 @@ actions!(
     ]
 );
 
+gpui_kit::assets::icon_assets!(Locks, [Lock, LockOpen]);
+
+/// The icons of the components, and those that only this app needs
+struct Icons;
+
+impl AssetSource for Icons {
+    fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        match Locks.load(path)? {
+            None => Assets.load(path),
+            found => Ok(found),
+        }
+    }
+
+    fn list(&self, path: &str) -> Result<Vec<SharedString>> {
+        Assets.list(path)
+    }
+}
+
 fn main() {
     let home = std::env::home_dir().unwrap_or_default();
     let mut store = Store(home.join("Library/Application Support/PingPong"));
@@ -44,32 +65,30 @@ fn main() {
         }
     };
     let folder = std::env::args_os().nth(1).map(PathBuf::from);
-    gpui_kit::application()
-        .with_assets(gpui_kit::assets::Assets)
-        .run(move |cx| {
-            gpui_kit::init(cx);
-            use_colors(cx);
-            add_menus(cx);
-            cx.set_quit_mode(QuitMode::LastWindowClosed);
-            let options = WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-                    None,
-                    size(px(1280.), px(800.)),
-                    cx,
-                ))),
-                window_min_size: Some(size(px(800.), px(480.))),
-                titlebar: Some(TitlebarOptions {
-                    title: Some("PingPong".into()),
-                    ..Default::default()
-                }),
+    gpui_kit::application().with_assets(Icons).run(move |cx| {
+        gpui_kit::init(cx);
+        use_colors(cx);
+        add_menus(cx);
+        cx.set_quit_mode(QuitMode::LastWindowClosed);
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+                None,
+                size(px(1280.), px(800.)),
+                cx,
+            ))),
+            window_min_size: Some(size(px(800.), px(480.))),
+            titlebar: Some(TitlebarOptions {
+                title: Some("PingPong".into()),
                 ..Default::default()
-            };
-            gpui_kit::open_window(options, cx, |window, cx| {
-                cx.new(|cx| Main::new(store, state, folder, problem, window, cx))
-            })
-            .detach_and_log_err(cx);
-            cx.activate(true);
-        });
+            }),
+            ..Default::default()
+        };
+        gpui_kit::open_window(options, cx, |window, cx| {
+            cx.new(|cx| Main::new(store, state, folder, problem, window, cx))
+        })
+        .detach_and_log_err(cx);
+        cx.activate(true);
+    });
 }
 
 pub fn use_colors(cx: &mut App) {
@@ -105,7 +124,7 @@ fn add_menus(cx: &mut App) {
         KeyBinding::new("cmd-m", Minimize, None),
         KeyBinding::new("ctrl-cmd-f", FullScreen, None),
         KeyBinding::new("cmd-n", NewRequest, None),
-        KeyBinding::new("shift-cmd-n", NewWorkspace, None),
+        KeyBinding::new("shift-cmd-n", NewProject, None),
         KeyBinding::new("cmd-o", OpenFolder, None),
         KeyBinding::new("cmd-s", SaveRequest, None),
         KeyBinding::new("cmd-enter", Send, None),
@@ -123,7 +142,7 @@ fn add_menus(cx: &mut App) {
         ]),
         Menu::new("File").items([
             MenuItem::action("New Request", NewRequest),
-            MenuItem::action("New Workspace…", NewWorkspace),
+            MenuItem::action("New Project…", NewProject),
             MenuItem::action("Open Folder…", OpenFolder),
             MenuItem::separator(),
             MenuItem::action("Save Request…", SaveRequest),
