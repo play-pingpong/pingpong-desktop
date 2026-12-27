@@ -10,8 +10,9 @@ It is at its very beginning, and there is no download yet.
 
 - Send a request right after the first start. Nothing has to be set up or chosen before.
 - Save it in a collection of your project when you want to keep it. Requests that you don't save are still there the next time.
-- Edit the method, address, parameters, headers and body of a request, rename it, or move it to the Trash
+- Edit the method, address, parameters, login, headers and body of a request, rename it, or move it to the Trash
 - See the response, headers and checks
+- Add checks for the response, and save values from it
 - Use a value that one request saved, such as a login token, in the requests after it
 - Save a response as a file
 - Keep the requests of each API or app in its own project. You start in the default project, and the name at the top left has all the others.
@@ -24,7 +25,7 @@ It is at its very beginning, and there is no download yet.
 
 What you type is saved a moment later. Only what you changed is written, so comments and everything else stay as they are. Files that you change in your editor are read again when you come back to the app, and before each request. If a file changes while you edit it in the app, PingPong asks what should happen.
 
-Forms with files and GraphQL queries can only be changed in the file yet.
+Forms with files and GraphQL queries can only be changed in the file yet. OAuth 2.0 works with a client's own secret, but not with a sign-in in the browser.
 
 Projects are ordinary folders. Those that you make in the app are in `~/Library/Application Support/PingPong`, and **Show in Finder** opens them.
 

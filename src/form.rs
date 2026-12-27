@@ -1,5 +1,9 @@
 //! The form that edits a request
 
+mod extras;
+
+use std::collections::HashMap;
+
 use gpui_kit::component::button::*;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Editor, EditorState, Input, InputEvent, InputState};
@@ -10,6 +14,8 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+
+use serde_json::Value;
 
 use crate::draft::{Body, Draft, Entry, is_on, is_secret, new_entry, switch, text};
 use crate::window::{message, method_color};
@@ -53,6 +59,10 @@ pub struct Form {
     body: Entity<EditorState>,
     /// The fields of a form while another type of body is chosen
     fields: Vec<Entry>,
+    /// The logins of other types that were chosen before
+    auths: HashMap<String, Value>,
+    /// For the login, the checks and the saved values
+    inputs: extras::Inputs,
     /// The file as it is saved
     pub file: Entity<EditorState>,
     section: usize,
@@ -100,6 +110,8 @@ impl Form {
             rows: Default::default(),
             body,
             fields: Vec::new(),
+            auths: HashMap::new(),
+            inputs: HashMap::new(),
             file: cx.new(|cx| EditorState::new(window, cx).language("yaml")),
             section: 0,
             _subscriptions: subscriptions,
@@ -110,6 +122,8 @@ impl Form {
     pub fn load(&mut self, draft: Draft, window: &mut Window, cx: &mut Context<Self>) {
         self.draft = draft;
         self.fields.clear();
+        self.auths.clear();
+        self.inputs.clear();
         self.body
             .update(cx, |body, cx| body.set_value("", window, cx));
         self.sync(None, window, cx);
@@ -157,6 +171,7 @@ impl Form {
             }
         };
         set(&self.url, self.draft.url(), window, cx);
+        self.sync_extras(typing, window, cx);
         for list in LISTS {
             let count = self.entries(list).len();
             self.rows[list as usize].truncate(count);
@@ -477,8 +492,13 @@ impl Render for Form {
         };
         let tabs = [
             format!("Params{}", count(List::Params)),
+            format!("Auth{}", if self.has_auth() { " •" } else { "" }),
             format!("Headers{}", count(List::Headers)),
             "Body".into(),
+            match self.draft.checks.len() + self.draft.saves.len() {
+                0 => "After response".into(),
+                count => format!("After response {count}"),
+            },
             "File".into(),
         ];
         v_flex()
@@ -505,8 +525,10 @@ impl Render for Form {
             )
             .child(div().flex_1().min_h_0().map(|view| match self.section {
                 0 => view.child(self.list(List::Params, cx)),
-                1 => view.child(self.list(List::Headers, cx)),
-                2 => view.child(self.body(cx)),
+                1 => view.child(self.auth(cx)),
+                2 => view.child(self.list(List::Headers, cx)),
+                3 => view.child(self.body(cx)),
+                4 => view.child(self.after(cx)),
                 _ => view.child(editor(&self.file, "Request file").readonly(true)),
             }))
     }

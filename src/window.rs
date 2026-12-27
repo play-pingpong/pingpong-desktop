@@ -1274,7 +1274,11 @@ fn list_of_checks(checks: &[CheckResult], cx: &App) -> impl IntoElement + use<> 
                     .child(
                         div()
                             .font_family(cx.theme().mono_font_family.clone())
-                            .child(format!("{} {} {wanted}", check.expression, check.operator)),
+                            .child(format!(
+                                "{} {} {wanted}",
+                                check.expression,
+                                crate::checks::words(&check.operator)
+                            )),
                     )
                     .children(check.found.as_ref().map(|found| {
                         div()
@@ -2104,5 +2108,37 @@ mod tests {
         ] {
             assert_eq!(short_path(url), short);
         }
+    }
+
+    #[gpui_kit::test]
+    fn sends_a_login_and_checks_the_response(cx: &mut TestAppContext) {
+        let (address, asked) = serve(|_| ("application/json", b"{\"id\":7}".to_vec()));
+        let mut test = Newcomer::new(app(), cx);
+        test.write(&format!("{address}/me"));
+        test.press("enter");
+        let form = test.main.read_with(test.cx, |main, _| main.form.clone());
+        test.act(|_, cx| {
+            form.update(cx, |form, cx| {
+                form.draft.auth = serde_json::json!({ "type": "bearer", "token": "abc" });
+                form.draft
+                    .checks
+                    .push(crate::checks::new_check(crate::checks::STATUS));
+                let mut check = crate::checks::new_check(crate::checks::BODY);
+                crate::checks::change(&mut check, "expression", "res.body.id");
+                crate::checks::change(&mut check, "operator", "eq");
+                crate::checks::change(&mut check, "value", "8");
+                form.draft.checks.push(check);
+                cx.emit(FormEvent::Changed);
+            })
+        });
+        test.press("cmd-enter");
+        let head = asked.lock().unwrap()[1].to_lowercase();
+        assert!(head.contains("authorization: bearer abc"), "{head}");
+        test.main.read_with(test.cx, |main, _| {
+            let result = &main.answer().unwrap().result;
+            let checks = result.assertions.as_ref().unwrap();
+            let passed: Vec<_> = checks.iter().map(|check| check.passed).collect();
+            assert_eq!((passed, main.tab), (vec![true, false], 2));
+        });
     }
 }
