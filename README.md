@@ -17,6 +17,7 @@ It is at its very beginning, and there is no download yet.
 - Keep the requests of each API or app in its own project. You start in the default project, and the name at the top left has all the others.
 - Open any folder as a project. One that has collections shows them, and one that has none gets its files as soon as you save the first request. If there are other files in the folder, the project gets its own folder `pingpong` in there. The next time you open the folder, you are back where you left off.
 - Move a collection from one project to another
+- Press ⇧⌘P to find a request by its name or address, and everything else you can do
 - Give a project environments, such as `dev` and `live`, which all of its collections share. Values that you mark as secret stay in the keychain of your Mac, and the project has only their names.
 
 What you type is saved a moment later. Only what you changed is written, so comments and everything else stay as they are. Files that you change in your editor are read again when you come back to the app, and before each request. If a file changes while you edit it in the app, PingPong asks what should happen.

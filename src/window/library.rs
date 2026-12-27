@@ -17,7 +17,7 @@ use super::{Main, NewRequest, OpenFolder, SaveRequest};
 use crate::project::{HOME, Kind, Node, Opened, Session, is_draft, join, name_of, short};
 use crate::space::{self, Found, Link, Space, State, Store, Target, look_at};
 
-type Act = Box<dyn Fn(&mut Main, &mut Window, &mut Context<Main>)>;
+pub type Act = Box<dyn Fn(&mut Main, &mut Window, &mut Context<Main>)>;
 type Work = Box<dyn FnOnce(&Opened) -> Result<Option<String>, String> + std::marker::Send>;
 
 /// Something that changes files. It runs between two saves, so it always knows what is in them. It returns the
@@ -520,6 +520,7 @@ impl Main {
             .collect();
         Button::new("project")
             .ghost()
+            .max_w_full()
             .dropdown_caret(true)
             .accessibility_label(format!("Project {name}"))
             .child(div().font_semibold().truncate().child(name))

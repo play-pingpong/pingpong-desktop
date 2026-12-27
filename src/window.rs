@@ -1,3 +1,4 @@
+pub mod bar;
 mod environment;
 mod library;
 mod start;
@@ -39,7 +40,8 @@ actions!(
         OpenFolder,
         SaveRequest,
         Send,
-        SaveAnswer
+        SaveAnswer,
+        SearchAll
     ]
 );
 
@@ -588,15 +590,16 @@ impl Main {
                 )
         });
         let problems: Vec<_> = problems.collect();
-        let switcher = self.switcher(cx);
         v_flex()
             .size_full()
             .bg(cx.theme().sidebar)
             .child(
                 h_flex()
-                    .p_2()
-                    .gap_1()
-                    .child(div().flex_1().min_w_0().child(switcher))
+                    .h(px(40.))
+                    .flex_none()
+                    .pl_3()
+                    .pr_2()
+                    .child(div().flex_1().font_semibold().child("Collections"))
                     .child(library::plus("new-request").on_click(cx.listener(
                         |this, _, window, cx| this.new_request(&NewRequest, window, cx),
                     ))),
@@ -692,7 +695,6 @@ impl Main {
             } else {
                 div().flex_1().into_any_element()
             })
-            .child(self.environment_picker(opened, id, cx))
             .when(is_draft(id), |bar| {
                 bar.child(
                     Button::new("save-request")
@@ -912,7 +914,7 @@ impl Focusable for Main {
 }
 
 impl Render for Main {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let opened = self.opened.clone();
         v_flex()
             .size_full()
@@ -926,9 +928,11 @@ impl Render for Main {
             }))
             .on_action(cx.listener(Self::send))
             .on_action(cx.listener(Self::save_answer))
+            .on_action(cx.listener(Self::search))
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .text_size(cx.theme().font_size)
+            .child(self.bar(window, cx))
             .children(
                 self.notice
                     .iter()
@@ -1730,5 +1734,41 @@ mod tests {
             assert!(problem.contains("no value"), "{problem}");
         });
         assert_eq!(asked.lock().unwrap().len(), 1);
+    }
+
+    #[gpui_kit::test]
+    fn finds_requests_and_commands(cx: &mut TestAppContext) {
+        let folder = TestFolder::new(&[
+            COLLECTION,
+            ("a.yml", REQUEST),
+            (
+                "sub/b.yml",
+                &REQUEST
+                    .replace("name: A", "name: B")
+                    .replace("/a", "/orders"),
+            ),
+        ]);
+        let mut test = Newcomer::new(app(), cx);
+        test.accept(folder.0.clone());
+        // By its address, which the list doesn't show
+        for (text, found) in [("orders", "sub/b.yml"), ("GET", "a.yml")] {
+            test.press("cmd-shift-p");
+            test.write(text);
+            test.confirm();
+            test.main.read_with(test.cx, |main, _| {
+                assert_eq!(main.selected, Some(id(found)), "{text}");
+            });
+        }
+        test.press("cmd-shift-p");
+        test.write("default project");
+        test.confirm();
+        assert_eq!(test.project(), "Default project");
+        // A command can ask something itself
+        test.press("cmd-shift-p");
+        test.write("new project");
+        test.confirm();
+        test.write("Work");
+        test.confirm();
+        assert_eq!(test.project(), "Work");
     }
 }

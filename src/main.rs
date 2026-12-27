@@ -15,7 +15,7 @@ use gpui_kit::component::{Theme, ThemeRegistry};
 use gpui_kit::*;
 
 use space::Store;
-use window::{Main, NewProject, NewRequest, OpenFolder, SaveAnswer, SaveRequest, Send};
+use window::{Main, NewProject, NewRequest, OpenFolder, SaveAnswer, SaveRequest, SearchAll, Send};
 
 actions!(
     pingpong,
@@ -32,14 +32,14 @@ actions!(
     ]
 );
 
-gpui_kit::assets::icon_assets!(Locks, [Lock, LockOpen]);
+gpui_kit::assets::icon_assets!(MoreIcons, [Layers, Lock, LockOpen]);
 
 /// The icons of the components, and those that only this app needs
 struct Icons;
 
 impl AssetSource for Icons {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
-        match Locks.load(path)? {
+        match MoreIcons.load(path)? {
             None => Assets.load(path),
             found => Ok(found),
         }
@@ -79,8 +79,11 @@ fn main() {
             window_min_size: Some(size(px(800.), px(480.))),
             titlebar: Some(TitlebarOptions {
                 title: Some("PingPong".into()),
-                ..Default::default()
+                appears_transparent: true,
+                traffic_light_position: Some(point(px(18.), px((window::bar::HEIGHT - 14.) / 2.))),
             }),
+            // The bar at the top moves the window
+            app_owns_titlebar_drag: true,
             ..Default::default()
         };
         gpui_kit::open_window(options, cx, |window, cx| {
@@ -129,6 +132,7 @@ fn add_menus(cx: &mut App) {
         KeyBinding::new("cmd-s", SaveRequest, None),
         KeyBinding::new("cmd-enter", Send, None),
         KeyBinding::new("cmd-shift-s", SaveAnswer, None),
+        KeyBinding::new("cmd-shift-p", SearchAll, None),
     ]);
     cx.set_menus([
         Menu::new("PingPong").items([
@@ -160,6 +164,7 @@ fn add_menus(cx: &mut App) {
             MenuItem::os_action("Select All", SelectAll, OsAction::SelectAll),
             MenuItem::separator(),
             MenuItem::action("Find", Search),
+            MenuItem::action("Search Everything…", SearchAll),
         ]),
         Menu::new("Request").items([MenuItem::action("Send", Send)]),
         Menu::new("View").items([MenuItem::action("Enter Full Screen", FullScreen)]),
