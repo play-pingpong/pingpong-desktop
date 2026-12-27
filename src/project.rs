@@ -155,6 +155,10 @@ impl Root {
         Ok(())
     }
 
+    pub fn is_broken(&self, path: &str) -> bool {
+        self.problems.iter().any(|(broken, _)| broken == path)
+    }
+
     /// Whether another collection can be in it
     pub fn can_grow(&self) -> bool {
         !self.files.contains_key("opencollection.yml")

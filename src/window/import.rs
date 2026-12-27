@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui_kit::component::button::*;
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::menu::DropdownMenu as _;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, IconName, StyledExt as _, WindowExt as _, h_flex, v_flex,
 };
@@ -51,8 +51,13 @@ impl Main {
             if let Ok(Ok(Some(files))) = chosen.await
                 && let Some(file) = files.into_iter().next()
             {
-                this.update_in(cx, |this, window, cx| this.import(file, window, cx))
-                    .ok();
+                this.update_in(cx, |this, window, cx| {
+                    match file.extension().is_some_and(|ending| ending == "zip") {
+                        true => this.import_project(file, window, cx),
+                        false => this.import(file, window, cx),
+                    }
+                })
+                .ok();
             }
         })
         .detach();
@@ -231,7 +236,7 @@ fn body(
         .dropdown_menu(move |menu, _, _| {
             names.iter().enumerate().fold(menu, |menu, (index, name)| {
                 let choice = choice.clone();
-                let item = PopupMenuItem::new(name.clone());
+                let item = crate::menu::row(name.clone());
                 let item = item.checked(usize::from(choice.get()) == index);
                 menu.item(item.on_click(move |_, window, _| {
                     choice.set(index == 1);

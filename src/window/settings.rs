@@ -1,7 +1,7 @@
 //! The settings behind the gear. They count for all projects, and each change is there at once.
 
 use gpui_kit::component::button::*;
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::menu::DropdownMenu as _;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _, StyledExt as _, Theme,
@@ -174,7 +174,7 @@ fn picker(
         .dropdown_menu(move |menu, _, _| {
             choices.iter().fold(menu, |menu, choice| {
                 let (main, choice) = (main.clone(), *choice);
-                let item = PopupMenuItem::new(choice.to_string()).checked(choice == current);
+                let item = crate::menu::row(choice.to_string()).checked(choice == current);
                 menu.item(item.on_click(move |_, window, cx| {
                     main.update(cx, |main, cx| {
                         main.set(|settings| pick(settings, choice), window, cx)

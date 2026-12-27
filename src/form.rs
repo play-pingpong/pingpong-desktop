@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use gpui_kit::component::button::*;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Editor, EditorState, Input, InputEvent, InputState};
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::menu::DropdownMenu as _;
 use gpui_kit::component::tab::TabBar;
 use gpui_kit::component::{
     ActiveTheme as _, IconName, Sizable as _, StyledExt as _, WindowExt as _, h_flex, v_flex,
@@ -18,6 +18,7 @@ use gpui_kit::*;
 use serde_json::Value;
 
 use crate::draft::{Body, Draft, Entry, is_on, is_secret, new_entry, switch, text};
+use crate::menu::FocusBorder;
 use crate::window::{message, method_color};
 
 /// Everything that somebody types in or chooses with, and what stands beside it, has the same height.
@@ -326,7 +327,7 @@ impl Form {
                 METHODS.iter().fold(menu, |menu, method| {
                     let form = form.clone();
                     menu.item(
-                        PopupMenuItem::new(*method)
+                        crate::menu::row(*method)
                             .checked(*method == current)
                             .on_click(move |_, window, cx| {
                                 form.update(cx, |form, cx| {
@@ -341,11 +342,11 @@ impl Form {
         h_flex()
             .flex_1()
             .min_w_0()
+            .relative()
             .h(CONTROL)
             .pl_1()
             .border_1()
-            .border_color(cx.theme().input)
-            .rounded(cx.theme().radius)
+            .border_color(gpui_kit::transparent_black())
             .child(methods)
             .child(
                 Input::new(&self.url)
@@ -354,6 +355,10 @@ impl Form {
                     .flex_1()
                     .font_family(cx.theme().mono_font_family.clone()),
             )
+            .child(FocusBorder {
+                field: self.url.focus_handle(cx),
+                is_frame: true,
+            })
     }
 
     fn list(&self, list: List, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -368,7 +373,13 @@ impl Form {
         let mono = cx.theme().mono_font_family.clone();
         // A line between the cells and under each row, as in a table
         let table_row = |on: AnyElement, name: AnyElement, value: AnyElement| {
-            let cell = || h_flex().h_full().border_l_1().border_color(border);
+            let cell = || {
+                h_flex()
+                    .relative()
+                    .h_full()
+                    .border_l_1()
+                    .border_color(border)
+            };
             h_flex()
                 // With the line above it
                 .h(CONTROL + px(1.))
@@ -402,6 +413,11 @@ impl Form {
                         }))
                         .into_any_element()
                 };
+                let border = |input: &Entity<InputState>| FocusBorder {
+                    field: input.focus_handle(cx),
+                    is_frame: false,
+                };
+                let borders = [border(&row.name), border(&row.value)];
                 let input = Input::new(&row.name)
                     .appearance(false)
                     .disabled(is_path)
@@ -425,7 +441,13 @@ impl Form {
                         }))
                 });
                 let value = h_flex().w_full().pr_1().child(value).children(remove);
-                table_row(on, input.into_any_element(), value.into_any_element())
+                let [of_name, of_value] = borders;
+                let name = h_flex().w_full().child(input).child(of_name);
+                table_row(
+                    on,
+                    name.into_any_element(),
+                    value.child(of_value).into_any_element(),
+                )
             });
         let rows: Vec<_> = rows.collect();
         let title = |text: &'static str| div().px_3().child(text).into_any_element();
@@ -493,14 +515,12 @@ impl Form {
             .dropdown_menu(move |menu, _, _| {
                 BODIES.iter().fold(menu, |menu, (kind, label)| {
                     let form = form.clone();
-                    menu.item(
-                        PopupMenuItem::new(*label)
-                            .checked(*kind == current)
-                            .on_click(move |_, window, cx| {
-                                form.update(cx, |form, cx| form.choose_body(kind, window, cx))
-                                    .ok();
-                            }),
-                    )
+                    menu.item(crate::menu::row(*label).checked(*kind == current).on_click(
+                        move |_, window, cx| {
+                            form.update(cx, |form, cx| form.choose_body(kind, window, cx))
+                                .ok();
+                        },
+                    ))
                 })
             });
         v_flex()

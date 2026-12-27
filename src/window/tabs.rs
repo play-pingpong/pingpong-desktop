@@ -266,8 +266,7 @@ impl Main {
                 .dropdown_menu(move |menu, _, _| {
                     [false, true].into_iter().fold(menu, |menu, raw| {
                         let main = main.clone();
-                        let item =
-                            PopupMenuItem::new(names[usize::from(raw)]).checked(raw == is_raw);
+                        let item = crate::menu::row(names[usize::from(raw)]).checked(raw == is_raw);
                         menu.item(item.on_click(move |_, window, cx| {
                             main.update(cx, |main, cx| {
                                 main.is_raw = raw;
