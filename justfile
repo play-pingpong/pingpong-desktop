@@ -38,6 +38,10 @@ build:
 open: build
     open dist/PingPong.app
 
+# Make dist/PingPong.dmg for other people: signed, and checked by Apple. It publishes nothing.
+release: check
+    packaging/release.sh
+
 # Delete everything that was built, which frees several GB
 clean:
     cargo clean

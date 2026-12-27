@@ -53,11 +53,28 @@ mise install
 | `just check` | Checks the format, looks for common mistakes and runs all tests, as before a pull request |
 | `just build` | Builds `dist/PingPong.app` |
 | `just open` | Builds it and opens it |
+| `just release` | Makes `dist/PingPong.dmg` for other people, see below |
 | `just clean` | Deletes everything that was built |
 
 The window is made with [GPUI](https://gpui.rs) and [GPUI Kit](https://gpui-kit.com). `src/project.rs` reads folders, sends requests and saves them, `src/space.rs` knows where everything is on the disk, `src/draft.rs` what can be edited, `src/history.rs` keeps what was sent, `src/import.rs` reads files of other tools, `src/run.rs` runs collections, `src/transfer.rs` reads and writes projects as zip files, and `src/vault.rs` keeps secret values in the keychain. None of them knows anything about the window in `src/window.rs` and its form in `src/form.rs`. The files call a project with several collections a workspace, because other tools do. The app never shows that word.
 
 With `--features driver` and `GPUI_KIT_DRIVER=stdin`, the app takes commands such as `click label:Send` and `screenshot window.png`. Never give anyone an app that was built with it, because any program could then control it.
+
+### A download for other people
+
+Once, sign in for Apple's check. Make a password for it at [account.apple.com](https://account.apple.com) under **App-Specific Passwords**. This asks for your Apple ID, your team and that password, and keeps them in your keychain:
+
+```bash
+xcrun notarytool store-credentials pingpong
+```
+
+Then, for each version:
+
+1. Set `version` in `Cargo.toml`, and merge that.
+2. Run `just release` on `trunk`. It makes `dist/PingPong.dmg`, signed and checked by Apple. It publishes nothing.
+3. Open it on a Mac that has never seen PingPong.
+4. Make a release `v0.1.0` on GitHub with this file.
+5. Set the version in `public/desktop.json` of the website. Every app with an older one then says that a new one is there.
 
 ## License
 

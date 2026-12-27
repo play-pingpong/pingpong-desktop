@@ -42,6 +42,7 @@ pub struct Settings {
     pub saves_history: bool,
     /// For each project
     pub most_history: usize,
+    pub looks_for_updates: bool,
 }
 
 impl Default for Settings {
@@ -51,6 +52,7 @@ impl Default for Settings {
             editor_size: 12,
             saves_history: true,
             most_history: 100,
+            looks_for_updates: true,
         }
     }
 }

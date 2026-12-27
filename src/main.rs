@@ -11,6 +11,7 @@ mod rows;
 mod run;
 mod space;
 mod transfer;
+mod update;
 mod vault;
 mod window;
 
@@ -39,7 +40,8 @@ actions!(
         Minimize,
         Zoom,
         FullScreen,
-        Website
+        Website,
+        Licenses
     ]
 );
 
@@ -156,6 +158,17 @@ fn add_menus(cx: &mut App) {
     cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
     cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
     cx.on_action(|_: &Website, cx| cx.open_url("https://www.playpingpong.app"));
+    cx.on_action(|_: &Licenses, cx| {
+        // Only an app for other people has this file
+        let app = std::env::current_exe().ok();
+        let contents = app.as_deref().and_then(|app| app.parent()?.parent());
+        match contents.map(|contents| contents.join("Resources/Licenses.txt")) {
+            Some(file) if file.exists() => cx.open_with_system(&file),
+            _ => cx.open_url(
+                "https://github.com/play-pingpong/pingpong-desktop/blob/trunk/Cargo.lock",
+            ),
+        }
+    });
     cx.on_action(|_: &CloseWindow, cx| in_window(cx, Window::remove_window));
     cx.on_action(|_: &Minimize, cx| in_window(cx, |window| window.minimize_window()));
     cx.on_action(|_: &Zoom, cx| in_window(cx, |window| window.zoom_window()));
@@ -225,7 +238,10 @@ fn add_menus(cx: &mut App) {
             MenuItem::action("Minimize", Minimize),
             MenuItem::action("Zoom", Zoom),
         ]),
-        Menu::new("Help").items([MenuItem::action("PingPong Website", Website)]),
+        Menu::new("Help").items([
+            MenuItem::action("PingPong Website", Website),
+            MenuItem::action("Licenses of Other Software", Licenses),
+        ]),
     ]);
 }
 

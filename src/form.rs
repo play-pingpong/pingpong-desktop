@@ -400,6 +400,8 @@ impl Form {
             .child(
                 Input::new(&self.url)
                     .appearance(false)
+                    // All of the box between its borders, so a click at its edge counts too
+                    .min_h(CONTROL - px(2.))
                     .aria_label("Address")
                     .flex_1()
                     .font_family(cx.theme().mono_font_family.clone()),
