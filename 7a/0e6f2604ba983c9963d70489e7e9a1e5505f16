@@ -1,0 +1,21 @@
+src/window.rs
+  s_5832d11cdbb10c::t_be0e75dae9fb4a 81-83,805,823-824,846,862
+src/window/history.rs
+  s_5832d11cdbb10c::t_4fae56ec0b1a5f 20,27-29,170-171,337,353
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "7a0e6f2604ba983c9963d70489e7e9a1e5505f16",
+  "prompts": {},
+  "sessions": {
+    "s_5832d11cdbb10c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "cda606fc-e307-4043-b315-976997d5038f",
+        "model": "unknown"
+      },
+      "human_author": "Devendra Pratap <dps.manit@gmail.com>"
+    }
+  }
+}
