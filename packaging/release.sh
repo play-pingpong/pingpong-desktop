@@ -4,6 +4,12 @@ set -eu
 cd "$(dirname "$0")/.."
 # The name under which your sign-in for Apple is in the keychain, see README.md
 profile=pingpong
+# Only on GitHub, where it is in a keychain of its own
+notary() {
+  command=$1
+  shift
+  xcrun notarytool "$command" "$@" --keychain-profile "$profile" ${NOTARY_KEYCHAIN:+--keychain "$NOTARY_KEYCHAIN"}
+}
 if [ -n "$(git status --porcelain)" ]; then
   echo "Commit your changes first, so that everybody can see what this version was built from." >&2
   exit 1
@@ -25,12 +31,12 @@ hdiutil create -quiet -volname PingPong -srcfolder "$disk" -format ULFO dist/Pin
 rm -rf "$disk"
 codesign --sign "$SIGN_AS" --timestamp dist/PingPong.dmg
 
-if ! xcrun notarytool history --keychain-profile "$profile" > /dev/null 2>&1; then
+if ! notary history > /dev/null 2>&1; then
   echo "dist/PingPong.dmg is signed, but Apple hasn't checked it, so other Macs refuse it." >&2
   echo "Sign in once, as README.md says, and run this again." >&2
   exit 1
 fi
-xcrun notarytool submit dist/PingPong.dmg --keychain-profile "$profile" --wait
+notary submit dist/PingPong.dmg --wait
 xcrun stapler staple dist/PingPong.dmg
 spctl --assess --type open --context context:primary-signature --verbose dist/PingPong.dmg
 shasum -a 256 dist/PingPong.dmg

@@ -1,0 +1,89 @@
+# Makes the download for other people: signed, checked by Apple, and in a draft on the releases page. Nobody else sees
+# a draft, so publishing it is up to you. Start it by hand, on trunk. The secrets are in the environment `release`,
+# which only trunk can use. See README.md.
+name: Release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency: release
+
+jobs:
+  mac:
+    name: Mac
+    runs-on: macos-latest
+    environment: release
+    timeout-minutes: 90
+    permissions:
+      contents: write
+    env:
+      # In the folder that is gone with this computer
+      KEYCHAIN: ${{ github.workspace }}/../release.keychain-db
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: All secrets have to be there
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          missing=
+          for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_ID APPLE_TEAM_ID APPLE_APP_PASSWORD; do
+            if [ -z "${!name}" ] || [ "${!name}" = not-set ]; then missing="$missing $name"; fi
+          done
+          [ -z "$missing" ] || { echo "Not set yet:$missing"; exit 1; }
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          grep -q "^## $version " CHANGELOG.md || { echo "CHANGELOG.md says nothing about $version"; exit 1; }
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d # v5.7.1
+      - run: just check
+      # The code of other packages runs while they are built, so no secret is around yet
+      - run: mise exec -- cargo build --release --locked
+      - name: Put the certificate and the sign-in for Apple in a keychain
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          password=$(openssl rand -hex 24)
+          file=$(mktemp)
+          security create-keychain -p "$password" "$KEYCHAIN"
+          security set-keychain-settings -lut 5400 "$KEYCHAIN"
+          security unlock-keychain -p "$password" "$KEYCHAIN"
+          printf %s "$APPLE_CERTIFICATE" | base64 --decode > "$file"
+          security import "$file" -k "$KEYCHAIN" -f pkcs12 -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          rm -f "$file"
+          # Without this, macOS asks in a window whether codesign may use the key
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$KEYCHAIN" > /dev/null
+          security list-keychains -d user -s "$KEYCHAIN" login.keychain-db
+          xcrun notarytool store-credentials pingpong --keychain "$KEYCHAIN" \
+            --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD"
+      - name: Sign it, and let Apple check it
+        env:
+          NOTARY_KEYCHAIN: ${{ env.KEYCHAIN }}
+        run: mise exec -- packaging/release.sh
+      - name: Forget the keychain
+        if: always()
+        run: security delete-keychain "$KEYCHAIN" || true
+      - name: Put it in a draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          awk -v start="## $VERSION " 'index($0, start) == 1 { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md > notes.md
+          if [ "$(gh release view "v$VERSION" --json isDraft --jq .isDraft 2> /dev/null)" = false ]; then
+            echo "v$VERSION is published already. Give the next one another version."
+            exit 1
+          fi
+          gh release delete "v$VERSION" --yes 2> /dev/null || true
+          gh release create "v$VERSION" dist/PingPong.dmg --draft --target "$GITHUB_SHA" \
+            --title "PingPong $VERSION for Mac" --notes-file notes.md
