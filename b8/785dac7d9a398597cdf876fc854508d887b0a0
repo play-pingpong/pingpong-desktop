@@ -1,0 +1,37 @@
+.env.local
+  h_95aea6b4aa8772 1
+CHANGELOG.md
+  s_5832d11cdbb10c::t_3e8540b46607ec 1-17
+README.md
+  s_5832d11cdbb10c::t_3e8540b46607ec 65-69,71,73-79,81
+packaging/release.sh
+  s_5832d11cdbb10c::t_3e8540b46607ec 7-12,34,39
+.gitignore
+  s_5832d11cdbb10c::t_f9b986b8c82603 232-252
+  s_5832d11cdbb10c::t_3e8540b46607ec 26-231
+  h_95aea6b4aa8772 5
+  s_5832d11cdbb10c::t_52fe6bed3ea79a 1-4,6-25
+.github/workflows/release.yml
+  s_5832d11cdbb10c::t_3e8540b46607ec 1-89
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "b8785dac7d9a398597cdf876fc854508d887b0a0",
+  "prompts": {},
+  "humans": {
+    "h_95aea6b4aa8772": {
+      "author": "Devendra Pratap <dps.manit@gmail.com>"
+    }
+  },
+  "sessions": {
+    "s_5832d11cdbb10c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "cda606fc-e307-4043-b315-976997d5038f",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Devendra Pratap <dps.manit@gmail.com>"
+    }
+  }
+}
