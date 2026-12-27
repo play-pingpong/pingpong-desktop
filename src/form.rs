@@ -116,7 +116,6 @@ impl Form {
         cx.notify();
     }
 
-    #[cfg(test)]
     pub fn focus_address(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.url.update(cx, |url, cx| url.focus(window, cx));
     }

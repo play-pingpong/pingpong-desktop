@@ -1,0 +1,8 @@
+opencollection: "1.0.0"
+info:
+  name: Example shop
+docs: A made-up shop at lemock.dev. The lists save an id, and the requests after them use it.
+request:
+  variables:
+    - name: shop_url
+      value: https://api.lemock.dev

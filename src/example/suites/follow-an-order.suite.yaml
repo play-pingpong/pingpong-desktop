@@ -1,0 +1,8 @@
+pingpong: "1.0"
+info:
+  name: Follow an order
+  description: From the list of orders to the customer.
+steps:
+  - request: orders/list-orders.yml
+  - request: orders/get-order.yml
+  - request: orders/get-customer.yml

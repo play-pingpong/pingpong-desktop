@@ -5,8 +5,9 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use pingpong_core::{
     Certificates, Client, Cookies, Environment, Files, Found, Incoming, Options, Outgoing, Payload,
-    Request, Result, Run, StepResult, Tokens, WorkspaceCollection, change_file, read, read_file,
-    read_folder, read_project, read_workspace, request_paths, response_value, write_file,
+    Project, Request, Result, Run, StepResult, Tokens, WorkspaceCollection, change_file, read,
+    read_file, read_folder, read_project, read_workspace, request_paths, response_value,
+    write_file,
 };
 use serde_json::{Map, Value};
 
@@ -18,23 +19,38 @@ const USER_AGENT: &str = concat!("pingpong-desktop/", env!("CARGO_PKG_VERSION"))
 /// More than this isn't shown, because an editor needs many times the memory of its text
 const MOST_SHOWN: usize = 5_000_000;
 
-/// A project or workspace, as its files were when it was read
-pub struct Opened {
+/// Requests that aren't saved in a collection yet. They are files too, in a folder of the app, so everything works
+/// the same with them.
+pub const DRAFTS: &str = "drafts";
+/// The workspace itself
+pub const HOME: &str = "home";
+
+/// A workspace or a project, as its files were when it was read
+#[derive(Default)]
+pub struct Root {
+    /// The start of every id in it: `DRAFTS`, `HOME`, or the folder of a project from somewhere else
+    pub key: String,
     pub folder: PathBuf,
     pub name: String,
     /// A project has only itself, with an empty path
-    collections: Vec<WorkspaceCollection>,
+    pub collections: Vec<WorkspaceCollection>,
     /// The environments of a workspace
-    shared: Option<BTreeMap<String, Environment>>,
+    shared: BTreeMap<String, Environment>,
     /// Everything that can't be read, except requests, and why
-    pub problems: Vec<(String, String)>,
+    problems: Vec<(String, String)>,
     pub files: Files,
+}
+
+/// Everything that one window shows
+#[derive(Default)]
+pub struct Opened {
+    pub roots: Vec<Root>,
 }
 
 /// What the sidebar shows
 #[derive(Debug, PartialEq)]
 pub struct Node {
-    /// For a request it finds the request again: the folder of its collection, a colon and its file
+    /// Finds it again: the key of its root, a line, the folder of its collection, a colon and its path
     pub id: String,
     pub name: String,
     pub kind: Kind,
@@ -50,11 +66,11 @@ pub enum Kind {
     Broken,
 }
 
-/// The folder of a collection, and the environment
+/// A collection, and the environment
 type Place = (String, Option<String>);
 type Saved = HashMap<Place, Map<String, Value>>;
 
-/// Lives as long as the project is open, and only in memory
+/// Lives as long as the workspace is open, and only in memory
 pub struct Session {
     client: Client,
     /// What requests saved from their answers, for one collection and environment. A login of one environment must
@@ -78,124 +94,205 @@ pub struct Shown {
     pub note: Option<String>,
 }
 
-pub fn open(folder: &Path) -> Result<Opened> {
-    let (files, links) = read_folder(folder)?;
-    let mut problems: Vec<_> = links.into_iter().collect();
-    let folder_name = || {
-        folder
-            .file_name()
-            .unwrap_or(folder.as_os_str())
-            .to_string_lossy()
-            .into_owned()
-    };
-    let (name, collections, shared) = if files.contains_key("opencollection.yml") {
-        let project = read_project(&files)?;
-        let name = project
-            .collection
-            .info
-            .name
-            .clone()
-            .unwrap_or_else(folder_name);
-        (
-            name.clone(),
-            vec![WorkspaceCollection {
+impl Root {
+    /// What can't be read is one of its problems, so it never stops the others from opening
+    pub fn read(key: &str, folder: &Path) -> Self {
+        let mut root = Root::planned(key, folder, name_of(folder));
+        root.collections.clear();
+        if let Err(problem) = root.read_files() {
+            root.problems.push((String::new(), problem));
+        }
+        root
+    }
+
+    /// A project that has no files before something is saved in it
+    pub fn planned(key: &str, folder: &Path, name: String) -> Self {
+        Root {
+            key: key.into(),
+            folder: folder.into(),
+            name: name.clone(),
+            collections: vec![WorkspaceCollection {
                 path: String::new(),
                 name,
-                project,
+                project: Project::default(),
             }],
-            None,
-        )
-    } else if files.contains_key("workspace.yml") {
-        let workspace = read_workspace(&files)?;
-        problems.extend(workspace.problems);
-        (
-            workspace.name,
-            workspace.collections,
-            Some(workspace.environments),
-        )
-    } else {
-        return Err(format!(
-            "{} is not a PingPong project, because it has no opencollection.yml",
-            folder.display()
-        ));
-    };
-    for WorkspaceCollection { path, project, .. } in &collections {
-        // The sidebar shows requests that can't be read in their place
-        let requests = BTreeSet::from_iter(request_paths(project));
-        let others = project
-            .problems
-            .iter()
-            .filter(|(file, _)| !requests.contains(*file));
-        problems.extend(others.map(|(file, problem)| (join(path, file), problem.clone())));
-    }
-    Ok(Opened {
-        folder: folder.into(),
-        name,
-        collections,
-        shared,
-        problems,
-        files,
-    })
-}
-
-fn join(folder: &str, file: &str) -> String {
-    if folder.is_empty() {
-        file.into()
-    } else {
-        format!("{folder}/{file}")
-    }
-}
-
-impl Opened {
-    pub fn nodes(&self) -> Vec<Node> {
-        let of_collection = |collection: &WorkspaceCollection| {
-            let mut nodes = Vec::new();
-            for path in request_paths(&collection.project) {
-                add(&mut nodes, collection, 0, &path);
-            }
-            nodes
-        };
-        match (&self.shared, &self.collections[..]) {
-            (None, [project]) => of_collection(project),
-            (_, collections) => collections
-                .iter()
-                .map(|collection| Node {
-                    id: format!("{}:", collection.path),
-                    name: collection.name.clone(),
-                    kind: Kind::Folder(of_collection(collection)),
-                })
-                .collect(),
+            ..Root::default()
         }
     }
 
-    fn find(&self, id: &str) -> Option<(&WorkspaceCollection, String)> {
-        let (folder, path) = id.split_once(':')?;
-        let collection = self
-            .collections
-            .iter()
-            .find(|collection| collection.path == folder)?;
-        Some((collection, path.into()))
+    fn read_files(&mut self) -> Result<()> {
+        let (files, links) = read_folder(&self.folder)?;
+        self.files = files;
+        self.problems = links.into_iter().collect();
+        if self.files.contains_key("opencollection.yml") {
+            let project = read_project(&self.files)?;
+            if let Some(name) = &project.collection.info.name {
+                self.name = name.clone();
+            }
+            self.collections = vec![WorkspaceCollection {
+                path: String::new(),
+                name: self.name.clone(),
+                project,
+            }];
+        } else {
+            let workspace = read_workspace(&self.files)?;
+            self.problems.extend(workspace.problems);
+            self.name = workspace.name;
+            self.collections = workspace.collections;
+            self.shared = workspace.environments;
+        }
+        for WorkspaceCollection { path, project, .. } in &self.collections {
+            // The sidebar shows requests that can't be read in their place
+            let requests = BTreeSet::from_iter(request_paths(project));
+            let others = project
+                .problems
+                .iter()
+                .filter(|(file, _)| !requests.contains(*file));
+            self.problems
+                .extend(others.map(|(file, problem)| (join(path, file), problem.clone())));
+        }
+        Ok(())
+    }
+
+    fn id(&self, collection: &WorkspaceCollection, path: &str) -> String {
+        format!("{}|{}:{path}", self.key, collection.path)
+    }
+}
+
+pub fn name_of(folder: &Path) -> String {
+    let name = folder.file_name().unwrap_or(folder.as_os_str());
+    name.to_string_lossy().into_owned()
+}
+
+pub fn join(folder: &str, file: &str) -> String {
+    match (folder, file) {
+        ("", path) | (path, "") => path.into(),
+        _ => format!("{folder}/{file}"),
+    }
+}
+
+/// Whether an id belongs to a request that isn't saved in a collection yet
+pub fn is_draft(id: &str) -> bool {
+    id.strip_prefix(DRAFTS)
+        .is_some_and(|rest| rest.starts_with('|'))
+}
+
+impl Opened {
+    /// The requests that aren't saved yet, and then every collection with what is in it
+    pub fn nodes(&self) -> Vec<Node> {
+        let mut nodes = Vec::new();
+        for root in &self.roots {
+            for collection in &root.collections {
+                let mut inside = Vec::new();
+                for path in request_paths(&collection.project) {
+                    add(&mut inside, root, collection, 0, &path);
+                }
+                if root.key == DRAFTS {
+                    for node in &mut inside {
+                        let url = self
+                            .request(&node.id)
+                            .map(|request| method_and_url(request).1);
+                        node.name = short(&url.unwrap_or_default());
+                    }
+                    nodes.extend(inside);
+                } else {
+                    nodes.push(Node {
+                        id: root.id(collection, ""),
+                        name: collection.name.clone(),
+                        kind: Kind::Folder(inside),
+                    });
+                }
+            }
+            // A project whose folder is gone stays, so that somebody can take it out of the list
+            if root.collections.is_empty() && root.key != DRAFTS && root.key != HOME {
+                nodes.push(Node {
+                    id: format!("{}|:", root.key),
+                    name: root.name.clone(),
+                    kind: Kind::Folder(Vec::new()),
+                });
+            }
+        }
+        nodes
+    }
+
+    /// Where a request can be saved: the ids of the collections and their folders, and what to call them
+    pub fn places(&self) -> Vec<(String, String)> {
+        fn list(nodes: &[Node], around: &str, places: &mut Vec<(String, String)>) {
+            for Node { id, name, kind } in nodes {
+                if let Kind::Folder(inside) = kind {
+                    let label = format!("{around}{name}");
+                    places.push((id.clone(), label.clone()));
+                    list(inside, &format!("{label} / "), places);
+                }
+            }
+        }
+        let mut places = Vec::new();
+        list(&self.nodes(), "", &mut places);
+        places.retain(|(id, _)| self.find(id).is_some());
+        places
+    }
+
+    pub fn root(&self, key: &str) -> Option<&Root> {
+        self.roots.iter().find(|root| root.key == key)
+    }
+
+    pub fn find(&self, id: &str) -> Option<(&Root, &WorkspaceCollection, String)> {
+        self.roots.iter().find_map(|root| {
+            let rest = id.strip_prefix(root.key.as_str())?.strip_prefix('|')?;
+            let (folder, path) = rest.split_once(':')?;
+            let collection = root.collections.iter().find(|it| it.path == folder)?;
+            Some((root, collection, path.into()))
+        })
+    }
+
+    /// What can't be read, and why
+    pub fn problems(&self) -> Vec<(String, String)> {
+        let of = |root: &Root| {
+            let name = if root.key == HOME { "" } else { &root.name };
+            let problems = root.problems.iter();
+            problems
+                .map(|(path, why)| (join(name, path), why.clone()))
+                .collect::<Vec<_>>()
+        };
+        self.roots.iter().flat_map(of).collect()
+    }
+
+    pub fn is_same(&self, other: &Opened) -> bool {
+        let same = |(a, b): (&Root, &Root)| {
+            (&a.key, &a.name, &a.files, &a.problems) == (&b.key, &b.name, &b.files, &b.problems)
+                && a.collections.len() == b.collections.len()
+        };
+        self.roots.len() == other.roots.len() && self.roots.iter().zip(&other.roots).all(same)
     }
 
     pub fn request(&self, id: &str) -> Option<&Request> {
-        let (collection, path) = self.find(id)?;
+        let (_, collection, path) = self.find(id)?;
         collection.project.requests.get(&path)
     }
 
-    /// The path in the opened folder
+    /// The path in its root
     pub fn path(&self, id: &str) -> Option<String> {
-        let (collection, path) = self.find(id)?;
+        let (_, collection, path) = self.find(id)?;
         Some(join(&collection.path, &path))
+    }
+
+    pub fn text(&self, id: &str) -> Option<&String> {
+        self.find(id)?.0.files.get(&self.path(id)?)
+    }
+
+    /// The environments that a request can use from around its collection. A project from somewhere else has only its
+    /// own, so that it does the same for everybody who has it.
+    fn shared(&self, root: &Root) -> &BTreeMap<String, Environment> {
+        static NONE: BTreeMap<String, Environment> = BTreeMap::new();
+        let key = if root.key == DRAFTS { HOME } else { &root.key };
+        self.root(key).map_or(&NONE, |root| &root.shared)
     }
 
     /// What can be edited of a request that can be read
     pub fn draft(&self, id: &str) -> Option<Draft> {
         self.request(id)?;
         let mut draft = None;
-        change_file(self.files.get(&self.path(id)?)?, |file| {
-            draft = Some(Draft::read(file))
-        })
-        .ok()?;
+        change_file(self.text(id)?, |file| draft = Some(Draft::read(file))).ok()?;
         draft
     }
 
@@ -203,29 +300,34 @@ impl Opened {
     /// took it away. Nothing is written then.
     pub fn save(&self, id: &str, draft: &Draft) -> Result<bool> {
         let gone = || "The file is not there any more".to_string();
-        let path = self.path(id).ok_or_else(gone)?;
-        let before = self.files.get(&path).ok_or_else(gone)?;
+        let (root, ..) = self.find(id).ok_or_else(gone)?;
+        let before = self.text(id).ok_or_else(gone)?;
         let text = change_file(before, |file| draft.write(file))?;
         if text == *before {
             return Ok(true);
         }
-        write_file(&self.folder, &path, before, &text)
+        write_file(
+            &root.folder,
+            &self.path(id).ok_or_else(gone)?,
+            before,
+            &text,
+        )
     }
 
     /// Why a request can't be read
     pub fn problem(&self, id: &str) -> Option<&String> {
-        let (collection, path) = self.find(id)?;
+        let (_, collection, path) = self.find(id)?;
         collection.project.problems.get(&path)
     }
 
     /// The environments that count for a request, by file name
     pub fn environments(&self, id: &str) -> Vec<String> {
-        let own = self
-            .find(id)
-            .into_iter()
-            .flat_map(|(collection, _)| collection.project.environments.keys());
-        let names = own.chain(self.shared.iter().flat_map(BTreeMap::keys));
-        BTreeSet::from_iter(names.cloned()).into_iter().collect()
+        let Some((root, collection, _)) = self.find(id) else {
+            return Vec::new();
+        };
+        let own = collection.project.environments.keys();
+        let names = own.chain(self.shared(root).keys()).cloned();
+        BTreeSet::from_iter(names).into_iter().collect()
     }
 
     /// Sends one request and waits for its answer
@@ -234,12 +336,12 @@ impl Opened {
         let ran = self
             .find(id)
             .ok_or("The request is not there any more".to_string())
-            .and_then(|(collection, path)| {
-                let place = (collection.path.clone(), environment.clone());
+            .and_then(|(root, collection, path)| {
+                let place = (root.id(collection, ""), environment.clone());
                 let saved = session.saved().get(&place).cloned();
                 let options = Options {
                     environment,
-                    workspace: self.shared.as_ref(),
+                    workspace: Some(self.shared(root)),
                     secret: &|_| None,
                     send: &|outgoing| {
                         last.take();
@@ -247,7 +349,7 @@ impl Opened {
                         last.replace(Some((asks_for_token(outgoing), copy(&incoming))));
                         Ok(incoming)
                     },
-                    read_file: &|file| read_file(&self.folder.join(&collection.path), file),
+                    read_file: &|file| read_file(&root.folder.join(&collection.path), file),
                     row: saved.as_ref(),
                     tokens: &Tokens::default(),
                 };
@@ -277,10 +379,16 @@ impl Opened {
 }
 
 /// Puts a request in its folders, which are made when the first one needs them
-fn add(nodes: &mut Vec<Node>, collection: &WorkspaceCollection, start: usize, path: &str) {
+fn add(
+    nodes: &mut Vec<Node>,
+    root: &Root,
+    collection: &WorkspaceCollection,
+    start: usize,
+    path: &str,
+) {
     let project = &collection.project;
     if let Some(end) = path[start..].find('/').map(|end| start + end) {
-        let id = format!("{}:{}", collection.path, &path[..end]);
+        let id = root.id(collection, &path[..end]);
         let index = nodes
             .iter()
             .position(|node| node.id == id)
@@ -297,7 +405,7 @@ fn add(nodes: &mut Vec<Node>, collection: &WorkspaceCollection, start: usize, pa
                 nodes.len() - 1
             });
         if let Kind::Folder(children) = &mut nodes[index].kind {
-            add(children, collection, end + 1, path);
+            add(children, root, collection, end + 1, path);
         }
         return;
     }
@@ -309,10 +417,22 @@ fn add(nodes: &mut Vec<Node>, collection: &WorkspaceCollection, start: usize, pa
         method: method_and_url(request).0,
     });
     nodes.push(Node {
-        id: format!("{}:{path}", collection.path),
+        id: root.id(collection, path),
         name: name.into(),
         kind,
     });
+}
+
+/// What to call a request that has no name yet
+pub fn short(url: &str) -> String {
+    let url = url.split(['?', '#']).next().unwrap_or_default().trim();
+    let url = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let url = url.trim_end_matches('/');
+    if url.is_empty() {
+        "New request".into()
+    } else {
+        url.into()
+    }
 }
 
 /// As they are written in the file. Only GraphQL works without a method.
@@ -530,6 +650,12 @@ pub mod tests {
         (address, asked)
     }
 
+    pub fn open(folder: &Path) -> Opened {
+        Opened {
+            roots: vec![Root::read("p", folder)],
+        }
+    }
+
     pub const COLLECTION: (&str, &str) = (
         "opencollection.yml",
         "opencollection: \"1.0.0\"\ninfo:\n  name: Shop\n",
@@ -554,11 +680,19 @@ pub mod tests {
             ),
             ("environments/bad.yml", "variables: 1"),
         ]);
-        let opened = open(&folder.0).unwrap();
-        let [health, users] = &opened.nodes()[..] else {
-            panic!("{:?}", opened.nodes())
+        let opened = open(&folder.0);
+        let nodes = opened.nodes();
+        assert_eq!((&*nodes[0].id, &*nodes[0].name), ("p|:", "Shop"));
+        let Kind::Folder(inside) = &nodes[0].kind else {
+            panic!()
         };
-        assert_eq!((&*health.id, &*health.name), (":health.yml", "health.yml"));
+        let [health, users] = &inside[..] else {
+            panic!("{inside:?}")
+        };
+        assert_eq!(
+            (&*health.id, &*health.name),
+            ("p|:health.yml", "health.yml")
+        );
         assert_eq!(
             health.kind,
             Kind::Request {
@@ -574,9 +708,11 @@ pub mod tests {
             ["Log in", "broken.yml"]
         );
         assert_eq!(children[1].kind, Kind::Broken);
-        assert!(opened.problem(":users/broken.yml").is_some());
-        assert_eq!(opened.problems.len(), 1);
-        assert_eq!(opened.problems[0].0, "environments/bad.yml");
+        assert!(opened.problem("p|:users/broken.yml").is_some());
+        assert_eq!(opened.problems().len(), 1);
+        assert_eq!(opened.problems()[0].0, "Shop/environments/bad.yml");
+        let places: Vec<_> = opened.places().into_iter().map(|(_, name)| name).collect();
+        assert_eq!(places, ["Shop", "Shop / Users"]);
     }
 
     #[test]
@@ -590,17 +726,17 @@ pub mod tests {
             ("apis/shop/opencollection.yml", COLLECTION.1),
             ("apis/shop/users/login.yml", LOGIN),
         ]);
-        let opened = open(&folder.0).unwrap();
-        let id = "apis/shop:users/login.yml";
-        assert_eq!((&*opened.name, &*opened.nodes()[0].name), ("Work", "Shop"));
+        let opened = open(&folder.0);
+        let id = "p|apis/shop:users/login.yml";
+        assert_eq!(
+            (&*opened.roots[0].name, &*opened.nodes()[0].name),
+            ("Work", "Shop")
+        );
         assert_eq!(opened.path(id).unwrap(), "apis/shop/users/login.yml");
         assert_eq!(opened.environments(id), ["dev"]);
-        assert!(
-            open(&folder.0.join("apis"))
-                .err()
-                .unwrap()
-                .contains("not a PingPong project")
-        );
+        // What is gone stays in the list, with its reason
+        let gone = open(&folder.0.join("gone"));
+        assert_eq!((&*gone.nodes()[0].name, gone.problems().len()), ("gone", 1));
     }
 
     #[test]
@@ -614,14 +750,14 @@ pub mod tests {
             ("environments/dev.yml", &environment(&address)),
             ("environments/live.yml", &environment(&address)),
         ]);
-        let (opened, session) = (open(&folder.0).unwrap(), Session::new().unwrap());
+        let (opened, session) = (open(&folder.0), Session::new().unwrap());
         let send =
             |id: &str, environment: &str| opened.send(id, Some(environment.into()), &session);
-        assert_eq!(send(":login.yml", "dev").result.error, None);
-        assert_eq!(send(":me.yml", "dev").result.error, None);
+        assert_eq!(send("p|:login.yml", "dev").result.error, None);
+        assert_eq!(send("p|:me.yml", "dev").result.error, None);
         // What a server says is never filled in
         assert!(asked.lock().unwrap()[1].contains("x-token: {{baseUrl}}\r\n"));
-        let live = send(":me.yml", "live");
+        let live = send("p|:me.yml", "live");
         assert!(live.result.error.unwrap().contains("token") && live.incoming.is_none());
         assert_eq!(asked.lock().unwrap().len(), 2);
     }
@@ -634,9 +770,7 @@ pub mod tests {
             "info:\n  name: A\n  type: http\nhttp:\n  method: GET\n  url: {address}/a\n  auth:\n    type: oauth2\n    flow: client_credentials\n    accessTokenUrl: {address}/token\n    credentials:\n      clientId: me\n      clientSecret: secret\n"
         );
         let folder = TestFolder::new(&[COLLECTION, ("a.yml", &request)]);
-        let answer = open(&folder.0)
-            .unwrap()
-            .send(":a.yml", None, &Session::new().unwrap());
+        let answer = open(&folder.0).send("p|:a.yml", None, &Session::new().unwrap());
         let asked = asked.lock().unwrap();
         assert!(
             asked.len() == 1 && asked[0].starts_with("POST /token"),

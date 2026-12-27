@@ -2,16 +2,17 @@ mod draft;
 mod form;
 mod json;
 mod project;
+mod space;
 mod window;
 
-use std::fs;
 use std::path::PathBuf;
 
 use gpui_kit::component::input::{Copy, Cut, Paste, Redo, Search, SelectAll, Undo};
 use gpui_kit::component::{Theme, ThemeRegistry};
 use gpui_kit::*;
 
-use window::{Main, OpenFolder, SaveAnswer, Send};
+use space::Store;
+use window::{Main, NewRequest, NewWorkspace, OpenFolder, SaveAnswer, SaveRequest, Send};
 
 actions!(
     pingpong,
@@ -28,20 +29,21 @@ actions!(
     ]
 );
 
-/// The file that knows which project was open last
-fn last_project() -> Option<PathBuf> {
-    Some(
-        PathBuf::from(std::env::var_os("HOME")?)
-            .join("Library/Application Support/PingPong/last-project"),
-    )
-}
-
 fn main() {
-    let last = last_project();
-    let folder = std::env::args_os()
-        .nth(1)
-        .map(PathBuf::from)
-        .or_else(|| Some(fs::read_to_string(last.as_ref()?).ok()?.into()));
+    let home = std::env::home_dir().unwrap_or_default();
+    let mut store = Store(home.join("Library/Application Support/PingPong"));
+    let (state, problem) = match store.load() {
+        Ok(state) => (state, None),
+        // Sending works all the same
+        Err(problem) => {
+            store = Store(std::env::temp_dir().join("PingPong"));
+            let state = store.load().expect("one of the two folders can be used");
+            let problem =
+                format!("What you save now is gone after the next restart of your Mac. {problem}");
+            (state, Some(problem))
+        }
+    };
+    let folder = std::env::args_os().nth(1).map(PathBuf::from);
     gpui_kit::application()
         .with_assets(gpui_kit::assets::Assets)
         .run(move |cx| {
@@ -63,7 +65,7 @@ fn main() {
                 ..Default::default()
             };
             gpui_kit::open_window(options, cx, |window, cx| {
-                cx.new(|cx| Main::new(folder, last, window, cx))
+                cx.new(|cx| Main::new(store, state, folder, problem, window, cx))
             })
             .detach_and_log_err(cx);
             cx.activate(true);
@@ -80,6 +82,8 @@ pub fn use_colors(cx: &mut App) {
     let theme = Theme::global_mut(cx);
     theme.light_theme = light;
     theme.dark_theme = dark;
+    // The top has the button that is used most
+    theme.notification.placement = Anchor::BottomRight;
     Theme::sync_system_appearance(None, cx);
 }
 
@@ -100,7 +104,10 @@ fn add_menus(cx: &mut App) {
         KeyBinding::new("cmd-w", CloseWindow, None),
         KeyBinding::new("cmd-m", Minimize, None),
         KeyBinding::new("ctrl-cmd-f", FullScreen, None),
+        KeyBinding::new("cmd-n", NewRequest, None),
+        KeyBinding::new("shift-cmd-n", NewWorkspace, None),
         KeyBinding::new("cmd-o", OpenFolder, None),
+        KeyBinding::new("cmd-s", SaveRequest, None),
         KeyBinding::new("cmd-enter", Send, None),
         KeyBinding::new("cmd-shift-s", SaveAnswer, None),
     ]);
@@ -115,8 +122,11 @@ fn add_menus(cx: &mut App) {
             MenuItem::action("Quit PingPong", Quit),
         ]),
         Menu::new("File").items([
+            MenuItem::action("New Request", NewRequest),
+            MenuItem::action("New Workspace…", NewWorkspace),
             MenuItem::action("Open Folder…", OpenFolder),
             MenuItem::separator(),
+            MenuItem::action("Save Request…", SaveRequest),
             MenuItem::action("Save Response As…", SaveAnswer),
             MenuItem::separator(),
             MenuItem::action("Close Window", CloseWindow),
