@@ -17,12 +17,15 @@ use pingpong_core::{Outcome, StepResult};
 
 use super::library::{Job, Source, buttons};
 use super::run::plural;
-use super::{List, Main, Results, SaveRequest, method_label};
+use super::{EDGE, List, Main, Results, SaveRequest, method_label};
 use crate::form::{CONTROL, editor};
 use crate::history::{self, Brief, Past, moment};
 use crate::project::{Answer, Opened, is_draft, short_path};
 use crate::run::{self, PastRun};
 use crate::space;
+
+/// Between the lines, so that two marked ones stay apart
+const GAP: f32 = 4.;
 
 /// A line of the history
 pub enum Line {
@@ -164,8 +167,8 @@ impl Main {
             lines.extend(times.into_iter().map(Line::Time));
         }
         let height = |line: &Line| match line {
-            Line::Sent { .. } => 44.,
-            Line::Day(_) | Line::Time(_) => 28.,
+            Line::Sent { .. } => 44. + GAP,
+            Line::Day(_) | Line::Time(_) => 28. + GAP,
         };
         let sizes = lines.iter().map(|line| size(px(0.), px(height(line))));
         self.sent_sizes = Rc::new(sizes.collect());
@@ -331,7 +334,7 @@ impl Main {
                 ("The history is off", "You can turn it on in the settings.")
             };
             return v_flex()
-                .px_3()
+                .px(px(EDGE))
                 .py_2()
                 .gap_1()
                 .child(div().font_semibold().child(title))
@@ -347,7 +350,7 @@ impl Main {
         })
         .track_scroll(&self.sent_scroll)
         .size_full()
-        .px_1()
+        .px(px(EDGE / 2.))
         .into_any_element()
     }
 

@@ -24,7 +24,6 @@ use gpui_kit::component::button::*;
 use gpui_kit::component::input::{EditorState, Input, InputEvent, InputState};
 use gpui_kit::component::list::ListItem;
 use gpui_kit::component::resizable::{h_resizable, resizable_panel};
-use gpui_kit::component::tab::TabBar;
 use gpui_kit::component::tree::{TreeEvent, TreeItem, TreeState, tree};
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, StyledExt as _, h_flex,
@@ -42,6 +41,7 @@ use crate::project::{
 };
 use crate::run::PastRun;
 use crate::space::{self, State, Store};
+use crate::tabs::tab_row;
 use crate::update;
 use library::Job;
 use response::Sending;
@@ -77,6 +77,9 @@ pub enum Results {
     Successful,
     Failed,
 }
+
+/// From the edge of the sidebar to everything in it. Half of it is around the rows, and the rest inside of them.
+pub const EDGE: f32 = 12.;
 
 /// How long after the last key the file is saved
 const PAUSE: Duration = Duration::from_millis(400);
@@ -798,26 +801,25 @@ impl Main {
                 h_flex()
                     .h(px(40.))
                     .flex_none()
-                    .items_end()
-                    .px_2()
+                    .px(px(EDGE))
                     .border_b_1()
                     .border_color(cx.theme().border)
-                    .child(
-                        TabBar::new("lists")
-                            .underline()
-                            .selected_index(self.list as usize)
-                            .on_click(cx.listener(|this, index: &usize, window, cx| {
-                                let list = [List::History, List::Collections][*index];
-                                this.show_list(list, window, cx)
-                            }))
-                            .children(["History", "Collections"]),
-                    ),
+                    .child(tab_row(
+                        "lists",
+                        ["History", "Collections"],
+                        self.list as usize,
+                        cx.listener(|this, index: &usize, window, cx| {
+                            let list = [List::History, List::Collections][*index];
+                            this.show_list(list, window, cx)
+                        }),
+                    )),
             )
             .child(
                 h_flex()
                     .flex_none()
                     .gap_2()
-                    .p_2()
+                    .px(px(EDGE))
+                    .py_2()
                     .child(
                         Input::new(&self.filter)
                             .min_h(CONTROL)
@@ -839,7 +841,7 @@ impl Main {
             .child(if is_history {
                 div().flex_1().min_h_0().child(self.history_list(cx))
             } else {
-                div().flex_1().min_h_0().px_1().child(
+                div().flex_1().min_h_0().px(px(EDGE / 2.)).child(
                     tree(&self.tree, move |index, entry, _, _, cx| {
                         let item = entry.item();
                         let mark = match methods.get(&item.id) {
@@ -855,7 +857,7 @@ impl Main {
                         ListItem::new(index)
                             .h(px(28.))
                             .py_0()
-                            .pl(px(8. + 14. * entry.depth() as f32))
+                            .pl(px(EDGE / 2. + 14. * entry.depth() as f32))
                             .child(
                                 h_flex().h_full().gap_2().items_center().child(mark).child(
                                     div()

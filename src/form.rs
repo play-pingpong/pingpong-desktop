@@ -8,7 +8,6 @@ use gpui_kit::component::button::*;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Editor, EditorState, Input, InputEvent, InputState};
 use gpui_kit::component::menu::DropdownMenu as _;
-use gpui_kit::component::tab::TabBar;
 use gpui_kit::component::{
     ActiveTheme as _, IconName, Sizable as _, StyledExt as _, WindowExt as _, h_flex, v_flex,
 };
@@ -19,6 +18,7 @@ use serde_json::Value;
 
 use crate::draft::{Body, Draft, Entry, is_on, is_secret, new_entry, switch, text};
 use crate::menu::FocusBorder;
+use crate::tabs::tab_row;
 use crate::window::{message, method_color};
 
 /// Everything that somebody types in or chooses with, and what stands beside it, has the same height.
@@ -642,20 +642,20 @@ impl Render for Form {
                     .border_b_1()
                     .border_color(cx.theme().border)
                     .child(
-                        TabBar::new("request-parts")
-                            .underline()
-                            .small()
-                            .flex_1()
-                            .selected_index(selected.unwrap_or_default())
-                            .on_click(cx.listener(move |this, index: &usize, _, cx| {
+                        tab_row(
+                            "request-parts",
+                            tabs,
+                            selected.unwrap_or_default(),
+                            cx.listener(move |this, index: &usize, _, cx| {
                                 if this.is_settings() {
                                     this.settings_section = sections[*index];
                                 } else {
                                     this.section = sections[*index];
                                 }
                                 cx.notify();
-                            }))
-                            .children(tabs),
+                            }),
+                        )
+                        .small(),
                     ),
             )
             .child(div().flex_1().min_h_0().map(|view| match section {
