@@ -30,7 +30,7 @@ pub struct Job {
 }
 
 /// How something gets into the Trash. Tests don't fill the real one.
-fn trash(path: &std::path::Path) -> Result<(), String> {
+pub fn trash(path: &std::path::Path) -> Result<(), String> {
     if cfg!(test) {
         let removed = if path.is_dir() {
             std::fs::remove_dir_all(path)
@@ -444,29 +444,49 @@ impl Main {
     }
 
     fn ask_trash(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let title = format!("Move “{}” to the Trash?", self.space().name);
+        let name = self.space().name.clone();
+        let text = "Its collections, environments and unsaved requests go with it. The values of its secret variables are deleted.";
+        self.confirm_trash(&name, text, Self::trash_project, window, cx);
+    }
+
+    pub(super) fn confirm_trash(
+        &self,
+        name: &str,
+        text: &'static str,
+        done: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (title, done) = (
+            format!("Move “{name}” to the Trash?"),
+            std::rc::Rc::new(done),
+        );
         let main = cx.entity().downgrade();
         window.open_dialog(cx, move |dialog, _, _| {
-            let main = main.clone();
+            let (main, done) = (main.clone(), done.clone());
             dialog
                 .title(title.clone())
                 .w(px(420.))
-                .child("Its collections, environments and unsaved requests go with it.")
+                .child(text)
                 .footer(buttons("Move to Trash"))
                 .on_ok(move |_, window, cx| {
-                    main.update(cx, |main, cx| main.trash_project(window, cx))
-                        .is_ok()
+                    main.update(cx, |main, cx| done(main, window, cx)).is_ok()
                 })
         });
     }
 
     pub(super) fn trash_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let folder = self.space().folder.clone();
+        let secrets = self.secret_files("");
         let remove = |_: &Store, state: &mut State| {
             let space = state.spaces.remove(state.active);
             let folders = space.folders().into_iter();
             folders.filter(|folder| folder.exists()).try_for_each(trash)
         };
         self.go(remove, window, cx);
+        if self.space().folder != folder {
+            Self::forget(secrets, cx);
+        }
     }
 
     pub(super) fn move_collection(
@@ -709,6 +729,9 @@ impl Main {
             |other: &SharedString| *other == *id || (id.ends_with(':') && other.starts_with(&id));
         self.unsaved.retain(|other, _| !is_in(other));
         self.stuck.retain(|other, _| !is_in(other));
+        if let Some(collection) = id.strip_prefix("home|").and_then(|id| id.strip_suffix(':')) {
+            Self::forget(self.secret_files(&format!("{collection}/")), cx);
+        }
         self.run(
             None,
             false,
@@ -832,7 +855,7 @@ fn first(nodes: &[Node]) -> Option<SharedString> {
     })
 }
 
-fn buttons(action: &'static str) -> DialogFooter {
+pub fn buttons(action: &'static str) -> DialogFooter {
     DialogFooter::new()
         .child(DialogClose::new().trigger(|button| button.outline().label("Cancel")))
         .child(DialogAction::new().child(Button::new("ok").primary().label(action)))

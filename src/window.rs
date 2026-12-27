@@ -1,3 +1,4 @@
+mod environment;
 mod library;
 mod start;
 
@@ -11,7 +12,6 @@ use std::time::Duration;
 use gpui_kit::component::button::*;
 use gpui_kit::component::input::EditorState;
 use gpui_kit::component::list::ListItem;
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::resizable::{h_resizable, resizable_panel};
 use gpui_kit::component::tab::TabBar;
 use gpui_kit::component::tag::Tag;
@@ -498,12 +498,17 @@ impl Main {
             return;
         };
         let (space, version) = (self.space().clone(), self.version);
+        let secrets = self.secrets(&id, environment.as_deref(), cx);
         let answer = {
             let (id, session) = (id.clone(), session.clone());
             cx.background_executor().spawn(async move {
+                let secrets = secrets.await;
                 // What is sent is what is in the file now
                 let opened = space.open();
-                let answer = opened.send(&id, environment, &session);
+                let answer = match secrets {
+                    Ok(secrets) => opened.send(&id, environment, &secrets, &session),
+                    Err(problem) => Answer::without(&id, problem),
+                };
                 (opened, answer)
             })
         };
@@ -664,43 +669,6 @@ impl Main {
                         )
                         .children(problems),
                 )
-            })
-    }
-
-    fn environment_picker(
-        &self,
-        opened: &Opened,
-        id: &str,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let names = opened.environments(id);
-        let current = self.environment();
-        let main = cx.entity().downgrade();
-        Button::new("environment")
-            .outline()
-            .label(current.clone().unwrap_or_else(|| "No environment".into()))
-            .dropdown_caret(true)
-            .disabled(names.is_empty())
-            .dropdown_menu(move |menu, _, _| {
-                let choices = [None].into_iter().chain(names.iter().cloned().map(Some));
-                choices.fold(menu, |menu, choice| {
-                    let (main, label) = (
-                        main.clone(),
-                        choice.clone().unwrap_or_else(|| "No environment".into()),
-                    );
-                    menu.item(
-                        PopupMenuItem::new(label)
-                            .checked(choice == current)
-                            .on_click(move |_, _, cx| {
-                                main.update(cx, |main, cx| {
-                                    main.space_mut().environment = choice.clone();
-                                    main.remember();
-                                    cx.notify();
-                                })
-                                .ok();
-                            }),
-                    )
-                })
             })
     }
 
@@ -1710,5 +1678,57 @@ mod tests {
         assert_eq!(test.project(), "Default project");
         assert_eq!(test.names(), ["New request"]);
         assert!(folder.0.join("shop/a.txt").is_file());
+    }
+
+    #[gpui_kit::test]
+    fn keeps_secret_values_out_of_the_project(cx: &mut TestAppContext) {
+        let (address, asked) = serve(|_| ("application/json", b"{}".to_vec()));
+        let mut test = Newcomer::new(app(), cx);
+        test.write(&format!("{address}/{{{{token}}}}"));
+        let new = crate::space::Environment {
+            root: HOME.into(),
+            file: None,
+        };
+        let main = test.main.clone();
+        test.act(|window, cx| main.update(cx, |main, cx| main.edit_environment(new, window, cx)));
+        // The dialog starts in the name, and Tab goes through the first variable
+        test.write("Dev");
+        for text in ["token", "s3cret"] {
+            test.press("tab");
+            if text == "token" {
+                test.press("tab");
+            }
+            test.write(text);
+        }
+        test.act(|window, cx| window.click(("secret", 0usize), cx));
+        test.confirm();
+
+        let folder = test
+            .main
+            .read_with(test.cx, |main, _| main.space().folder.clone());
+        let file = folder.join("environments/dev.yml");
+        let text = fs::read_to_string(&file).unwrap();
+        assert!(
+            text.contains("secret: true") && !text.contains("s3cret"),
+            "{text}"
+        );
+        test.press("cmd-enter");
+        assert!(asked.lock().unwrap()[0].starts_with("GET /s3cret "));
+
+        // A new environment at the same place doesn't get the values of the one that is gone
+        let old = crate::space::Environment {
+            root: HOME.into(),
+            file: Some(("environments/dev.yml".into(), text.clone())),
+        };
+        test.act(|window, cx| main.update(cx, |main, cx| main.trash_environment(&old, window, cx)));
+        assert!(!file.exists());
+        fs::write(&file, text).unwrap();
+        test.act(|window, cx| main.update(cx, |main, cx| main.read_again(window, cx)));
+        test.press("cmd-enter");
+        test.main.read_with(test.cx, |main, _| {
+            let problem = main.answer().unwrap().result.error.clone().unwrap();
+            assert!(problem.contains("no value"), "{problem}");
+        });
+        assert_eq!(asked.lock().unwrap().len(), 1);
     }
 }

@@ -280,7 +280,7 @@ fn encode(text: &str, more: &str) -> String {
     text.chars().map(encode).collect()
 }
 
-/// Headers that carry a login. What is typed there is saved in the file, where others can read it.
+/// What carries a login. What is typed there is saved in the file, where others can read it.
 pub fn is_secret(entry: &Entry) -> bool {
     let name = text(entry, "name").to_lowercase();
     let is_login = [

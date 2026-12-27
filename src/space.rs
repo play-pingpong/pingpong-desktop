@@ -10,7 +10,7 @@ use pingpong_core::{Result, change_file, write_file};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use crate::draft::Draft;
+use crate::draft::{Draft, Entry};
 use crate::project::{DRAFTS, HOME, Opened, Root, is_draft, join, name_of};
 
 /// What the app remembers until the next start
@@ -57,6 +57,15 @@ pub struct Found {
     pub new: Option<String>,
     /// Collections around it that belong to it
     pub others: Vec<PathBuf>,
+}
+
+/// An environment that somebody edits
+#[derive(Clone)]
+pub struct Environment {
+    /// The key of what it belongs to
+    pub root: String,
+    /// Its file, and what was in it. A new one has none.
+    pub file: Option<(String, String)>,
 }
 
 /// Where to save a request
@@ -382,6 +391,104 @@ pub fn move_collection(opened: &Opened, id: &str, other: &Space) -> Result<()> {
     unlist(root, &collection.path)
 }
 
+impl Environment {
+    /// Its file when it has this name
+    pub fn path(&self, name: &str) -> String {
+        match &self.file {
+            Some((path, _)) if name_of_environment(path) == name => path.clone(),
+            Some((path, _)) => {
+                let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
+                join(folder, &format!("{}.yml", slug(name)))
+            }
+            None => format!("environments/{}.yml", slug(name)),
+        }
+    }
+
+    /// Whether its file is still as it was when it was opened
+    pub fn is_current(&self, opened: &Opened, name: &str) -> Result<bool> {
+        let root = opened.root(&self.root).ok_or("It is not there any more")?;
+        let path = self.path(name);
+        let is_same = self.file.as_ref().is_some_and(|(old, _)| *old == path);
+        if !is_same && root.folder.join(&path).exists() {
+            let name = name_of_environment(&path);
+            return Err(format!("There already is an environment called {name}."));
+        }
+        let Some((old, text)) = &self.file else {
+            return Ok(true);
+        };
+        let old = root.folder.join(old);
+        let now = fs::read_to_string(&old).map_err(|error| problem(&old, error))?;
+        Ok(now == *text)
+    }
+
+    /// False when another program changed it just now. Nothing is written then.
+    pub fn save(&self, opened: &Opened, name: &str, variables: Vec<Entry>) -> Result<bool> {
+        if !self.is_current(opened, name)? {
+            return Ok(false);
+        }
+        let root = opened.root(&self.root).ok_or("It is not there any more")?;
+        let path = self.path(name);
+        let change = |file: &mut Map<String, Value>| {
+            if self.file.as_ref().is_none_or(|(old, _)| *old != path) {
+                file.insert("name".into(), name.into());
+            }
+            file.insert("variables".into(), variables.into());
+        };
+        let Some((old, text)) = &self.file else {
+            begin(root)?;
+            let text = change_file("name: \"\"\n", change)?;
+            return create(&root.folder.join(&path), &text).map(|()| true);
+        };
+        if !write_file(&root.folder, old, text, &change_file(text, change)?)? {
+            return Ok(false);
+        }
+        if *old != path {
+            let (from, to) = (root.folder.join(old), root.folder.join(&path));
+            fs::rename(&from, &to).map_err(|error| problem(&from, error))?;
+            rename_in_suites(root, old, &path)?;
+        }
+        Ok(true)
+    }
+}
+
+/// Suites name the environment that they use
+fn rename_in_suites(root: &Root, old: &str, new: &str) -> Result<()> {
+    let around = old.split("environments/").next().unwrap_or_default();
+    let (old, new) = (name_of_environment(old), name_of_environment(new));
+    for (path, text) in &root.files {
+        if !path.starts_with(around) || !path.ends_with(".suite.yaml") {
+            continue;
+        }
+        // One that can't be read stays as it is
+        let changed = change_file(text, |file| {
+            if file.get("environment").and_then(Value::as_str) == Some(old) {
+                file.insert("environment".into(), new.into());
+            }
+        });
+        if let Some(changed) = changed.ok().filter(|changed| changed != text) {
+            written(write_file(&root.folder, path, text, &changed), path)?;
+        }
+    }
+    Ok(())
+}
+
+pub fn name_of_environment(path: &str) -> &str {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    name.strip_suffix(".yml").unwrap_or(name)
+}
+
+/// What was only planned gets its files now
+fn begin(root: &Root) -> Result<()> {
+    if is_project(&root.folder) {
+        return Ok(());
+    }
+    let (path, text) = match root.key.as_str() {
+        HOME => ("workspace.yml", WORKSPACE),
+        _ => ("opencollection.yml", COLLECTION),
+    };
+    create(&root.folder.join(path), &named(text, &root.name)?)
+}
+
 /// Adds the example, and returns the id of its first request
 pub fn add_example(opened: &Opened) -> Result<String> {
     let home = opened.root(HOME).ok_or("No project is open")?;
@@ -420,8 +527,8 @@ fn change_workspace(home: &Root, change: impl FnOnce(&mut Vec<Value>)) -> Result
         Some(text) => text,
         // A new project gets its files now
         None => {
+            begin(home)?;
             new = named(WORKSPACE, &home.name)?;
-            create(&home.folder.join(path), &new)?;
             &new
         }
     };
@@ -849,5 +956,81 @@ mod tests {
         assert!(move_collection(&home.open(), collection, shop).is_err());
         assert!(add_example(&shop.open()).is_err());
         assert_eq!(names(&home.open()), ["Example shop"]);
+    }
+
+    #[test]
+    fn saves_environments_in_their_files() {
+        let folder = TestFolder::new(&[
+            ("shop/opencollection.yml", SHOP.1),
+            (
+                "shop/environments/dev.yml",
+                "# ours\nname: dev\nvariables:\n  - name: a # first\n    value: 1a\n  - name: b\n    secret: true\n",
+            ),
+            (
+                "shop/smoke.suite.yaml",
+                "pingpong: \"1.0\"\ninfo:\n  name: Smoke\nenvironment: dev # fast\nsteps:\n  - request: a.yml\n",
+            ),
+            ("code/main.rs", ""),
+        ]);
+        let root = folder.0.canonicalize().unwrap();
+        let (store, mut state) = start(&folder);
+        for path in ["shop", "code"] {
+            store
+                .add(&mut state, look_at(&root.join(path)).unwrap())
+                .unwrap();
+        }
+        let [_, shop, code] = &state.spaces[..] else {
+            panic!()
+        };
+        let read = |path: &str| fs::read_to_string(root.join(path)).unwrap();
+        let old = |opened: &Opened, path: &str| Environment {
+            root: HOME.into(),
+            file: Some((path.into(), opened.root(HOME).unwrap().files[path].clone())),
+        };
+        let entry = |name: &str, value: &str| {
+            Entry::from_iter([
+                ("name".to_string(), name.into()),
+                ("value".to_string(), value.into()),
+            ])
+        };
+
+        // Only what changed is written, and suites still find it under its new name
+        let opened = shop.open();
+        let dev = old(&opened, "environments/dev.yml");
+        let mut secret = entry("b", "");
+        secret.shift_remove("value");
+        secret.insert("secret".into(), true.into());
+        let variables = vec![entry("a", "2b"), secret];
+        assert_eq!(dev.save(&opened, "Live", variables.clone()), Ok(true));
+        assert!(!root.join("shop/environments/dev.yml").exists());
+        assert_eq!(
+            read("shop/environments/live.yml"),
+            "# ours\nname: Live\nvariables:\n  - name: a # first\n    value: \"2b\"\n  - name: b\n    secret: true\n"
+        );
+        assert!(read("shop/smoke.suite.yaml").contains("environment: live # fast\n"));
+
+        // Nothing is replaced: not the changes of another program, and not another environment
+        let opened = shop.open();
+        let live = old(&opened, "environments/live.yml");
+        let theirs = read("shop/environments/live.yml").replace("2b", "3c");
+        fs::write(root.join("shop/environments/live.yml"), &theirs).unwrap();
+        assert_eq!(live.save(&opened, "live", variables.clone()), Ok(false));
+        let new = Environment {
+            root: HOME.into(),
+            file: None,
+        };
+        assert!(new.save(&opened, "Live", Vec::new()).is_err());
+        assert_eq!(read("shop/environments/live.yml"), theirs);
+
+        // What isn't saved in the project yet can use them too
+        let id = new_request(&shop.open()).unwrap();
+        assert_eq!(shop.open().environments(&id), ["live"]);
+
+        // A new project gets its files with its first environment
+        assert_eq!(new.save(&code.open(), "dev", variables), Ok(true));
+        assert!(root.join("code/pingpong/workspace.yml").is_file());
+        let id = new_request(&code.open()).unwrap();
+        assert_eq!(code.open().environments(&id), ["dev"]);
+        assert!(code.open().problems().is_empty());
     }
 }

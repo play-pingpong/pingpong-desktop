@@ -3,6 +3,7 @@ mod form;
 mod json;
 mod project;
 mod space;
+mod vault;
 mod window;
 
 use std::path::PathBuf;

@@ -13,6 +13,7 @@ use serde_json::{Map, Value};
 
 use crate::draft::Draft;
 use crate::json;
+use crate::vault::Secrets;
 
 const USER_AGENT: &str = concat!("pingpong-desktop/", env!("CARGO_PKG_VERSION"));
 
@@ -290,7 +291,14 @@ impl Opened {
     fn shared(&self, root: &Root) -> &BTreeMap<String, Environment> {
         static NONE: BTreeMap<String, Environment> = BTreeMap::new();
         let key = if root.key == DRAFTS { HOME } else { &root.key };
-        self.root(key).map_or(&NONE, |root| &root.shared)
+        let Some(around) = self.root(key) else {
+            return &NONE;
+        };
+        match &around.collections[..] {
+            // What isn't saved yet can use the environments of a project that is nothing but a collection
+            [only] if root.key == DRAFTS && only.path.is_empty() => &only.project.environments,
+            _ => &around.shared,
+        }
     }
 
     /// What can be edited of a request that can be read
@@ -335,8 +343,29 @@ impl Opened {
         BTreeSet::from_iter(names).into_iter().collect()
     }
 
+    /// The files of an environment that count for a request: the one of its collection, and the one that all share
+    pub fn environment_files(&self, id: &str, name: &str) -> Vec<(&Root, String)> {
+        let Some((root, collection, _)) = self.find(id) else {
+            return Vec::new();
+        };
+        let path = format!("environments/{name}.yml");
+        let own = join(&collection.path, &path);
+        let around = self.root(if root.key == DRAFTS { HOME } else { &root.key });
+        let shared = around.filter(|around| around.key != root.key || own != path);
+        let files = [Some((root, own)), shared.map(|around| (around, path))];
+        let mut files: Vec<_> = files.into_iter().flatten().collect();
+        files.retain(|(root, path)| root.files.contains_key(path));
+        files
+    }
+
     /// Sends one request and waits for its answer
-    pub fn send(&self, id: &str, environment: Option<String>, session: &Session) -> Answer {
+    pub fn send(
+        &self,
+        id: &str,
+        environment: Option<String>,
+        secrets: &Secrets,
+        session: &Session,
+    ) -> Answer {
         let last = RefCell::new(None);
         let ran = self
             .find(id)
@@ -347,7 +376,7 @@ impl Opened {
                 let options = Options {
                     environment,
                     workspace: Some(self.shared(root)),
-                    secret: &|_| None,
+                    secret: &|name| secrets.get(name).cloned(),
                     send: &|outgoing| {
                         last.take();
                         let incoming = session.client.send(outgoing)?;
@@ -516,7 +545,7 @@ impl Session {
 }
 
 impl Answer {
-    fn without(id: &str, problem: String) -> Self {
+    pub fn without(id: &str, problem: String) -> Self {
         let result = StepResult {
             request: id.into(),
             outcome: pingpong_core::Outcome::Error,
@@ -756,8 +785,9 @@ pub mod tests {
             ("environments/live.yml", &environment(&address)),
         ]);
         let (opened, session) = (open(&folder.0), Session::new().unwrap());
-        let send =
-            |id: &str, environment: &str| opened.send(id, Some(environment.into()), &session);
+        let send = |id: &str, environment: &str| {
+            opened.send(id, Some(environment.into()), &Secrets::new(), &session)
+        };
         assert_eq!(send("p|:login.yml", "dev").result.error, None);
         assert_eq!(send("p|:me.yml", "dev").result.error, None);
         // What a server says is never filled in
@@ -775,7 +805,8 @@ pub mod tests {
             "info:\n  name: A\n  type: http\nhttp:\n  method: GET\n  url: {address}/a\n  auth:\n    type: oauth2\n    flow: client_credentials\n    accessTokenUrl: {address}/token\n    credentials:\n      clientId: me\n      clientSecret: secret\n"
         );
         let folder = TestFolder::new(&[COLLECTION, ("a.yml", &request)]);
-        let answer = open(&folder.0).send("p|:a.yml", None, &Session::new().unwrap());
+        let answer =
+            open(&folder.0).send("p|:a.yml", None, &Secrets::new(), &Session::new().unwrap());
         let asked = asked.lock().unwrap();
         assert!(
             asked.len() == 1 && asked[0].starts_with("POST /token"),
