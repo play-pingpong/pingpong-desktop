@@ -137,7 +137,7 @@ fn unquote(value: &str) -> &str {
         .unwrap_or(value)
 }
 
-fn quote(value: &str) -> String {
+pub fn quote(value: &str) -> String {
     let is_other = ["true", "false", "null", "undefined"].contains(&value)
         || value
             .trim_start_matches('-')

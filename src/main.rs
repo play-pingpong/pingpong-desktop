@@ -3,6 +3,7 @@ mod curl;
 mod draft;
 mod form;
 mod history;
+mod import;
 mod json;
 mod project;
 mod space;
@@ -19,8 +20,8 @@ use gpui_kit::*;
 
 use space::Store;
 use window::{
-    CloseTab, Main, NewProject, NewRequest, OpenFolder, Preferences, SaveAnswer, SaveRequest,
-    SearchAll, Send,
+    CloseTab, ImportFile, Main, NewProject, NewRequest, OpenFolder, Preferences, SaveAnswer,
+    SaveRequest, SearchAll, Send,
 };
 
 actions!(
@@ -40,7 +41,7 @@ actions!(
 
 gpui_kit::assets::icon_assets!(
     MoreIcons,
-    [Clock, Funnel, Layers, Lock, LockOpen, Save, Send]
+    [Clock, Funnel, Layers, Lock, LockOpen, Save, Send, Upload]
 );
 
 /// The icons of the components, and those that only this app needs
@@ -161,6 +162,7 @@ fn add_menus(cx: &mut App) {
             MenuItem::action("New Request", NewRequest),
             MenuItem::action("New Project…", NewProject),
             MenuItem::action("Open Folder…", OpenFolder),
+            MenuItem::action("Import…", ImportFile),
             MenuItem::separator(),
             MenuItem::action("Save Request…", SaveRequest),
             MenuItem::action("Save Response As…", SaveAnswer),

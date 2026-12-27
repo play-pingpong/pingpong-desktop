@@ -413,6 +413,19 @@ impl Opened {
         BTreeSet::from_iter(names).into_iter().collect()
     }
 
+    /// The variables that every collection of the project can use, and whether they are secret
+    pub fn variables(&self) -> BTreeMap<String, bool> {
+        let shared = self
+            .root(HOME)
+            .into_iter()
+            .flat_map(|home| home.shared.values());
+        let mut all = BTreeMap::new();
+        for variable in shared.flat_map(|environment| environment.variables.iter().flatten()) {
+            *all.entry(variable.name.clone()).or_default() |= variable.secret;
+        }
+        all
+    }
+
     /// The files of an environment that count for a request: the one of its collection, and the one that all share
     pub fn environment_files(&self, id: &str, name: &str) -> Vec<(&Root, String)> {
         let Some((root, collection, _)) = self.find(id) else {

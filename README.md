@@ -19,6 +19,7 @@ It is at its very beginning, and there is no download yet.
 - Open any folder as a project. One that has collections shows them, and one that has none gets its files as soon as you save the first request. If there are other files in the folder, the project gets its own folder `pingpong` in there. The next time you open the folder, you are back where you left off.
 - Arrange requests in folders, and give a login, headers and variables to a whole folder or collection
 - Paste a cURL command into the address, or copy a request as one
+- Bring collections from Postman, and make one from an OpenAPI or Swagger description. You see what comes in and where it sends requests before anything is added.
 - Move a collection from one project to another
 - Look back at what you sent from a project and what came back, and send it again. The history stays on your Mac and never gets into the project. You can switch it off or clear it in the settings.
 - Keep several requests open in tabs
@@ -49,7 +50,7 @@ mise install
 | `just open` | Builds it and opens it |
 | `just clean` | Deletes everything that was built |
 
-The window is made with [GPUI](https://gpui.rs) and [GPUI Kit](https://gpui-kit.com). `src/project.rs` reads folders, sends requests and saves them, `src/space.rs` knows where everything is on the disk, `src/draft.rs` what can be edited, `src/history.rs` keeps what was sent, and `src/vault.rs` keeps secret values in the keychain. None of them knows anything about the window in `src/window.rs` and its form in `src/form.rs`. The files call a project with several collections a workspace, because other tools do. The app never shows that word.
+The window is made with [GPUI](https://gpui.rs) and [GPUI Kit](https://gpui-kit.com). `src/project.rs` reads folders, sends requests and saves them, `src/space.rs` knows where everything is on the disk, `src/draft.rs` what can be edited, `src/history.rs` keeps what was sent, `src/import.rs` reads files of other tools, and `src/vault.rs` keeps secret values in the keychain. None of them knows anything about the window in `src/window.rs` and its form in `src/form.rs`. The files call a project with several collections a workspace, because other tools do. The app never shows that word.
 
 With `--features driver` and `GPUI_KIT_DRIVER=stdin`, the app takes commands such as `click label:Send` and `screenshot window.png`. Never give anyone an app that was built with it, because any program could then control it.
 

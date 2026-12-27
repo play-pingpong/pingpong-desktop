@@ -14,7 +14,7 @@ use gpui_kit::component::{
 use gpui_kit::*;
 
 use super::library::Act;
-use super::{List, Main, NewRequest, OpenFolder, Preferences, SearchAll, method_label};
+use super::{ImportFile, List, Main, NewRequest, OpenFolder, Preferences, SearchAll, method_label};
 use crate::form::CONTROL;
 use crate::project::{Kind, Node, Opened, method_and_url};
 
@@ -164,6 +164,11 @@ impl Main {
                 "Open a folder".into(),
                 Icons::FolderOpen,
                 Box::new(|main, window, cx| main.choose_folder(&OpenFolder, window, cx)),
+            ),
+            command(
+                "Import from Postman or OpenAPI".into(),
+                Icons::Upload,
+                Box::new(|main, window, cx| main.ask_import(&ImportFile, window, cx)),
             ),
             command(
                 "New environment".into(),
