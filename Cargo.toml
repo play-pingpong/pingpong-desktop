@@ -1,0 +1,29 @@
+[package]
+name = "pingpong-desktop"
+description = "The PingPong desktop app"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/play-pingpong/pingpong-desktop"
+publish = false
+
+[[bin]]
+name = "PingPong"
+path = "src/main.rs"
+
+[features]
+# Clicks and takes pictures for tests. Never in an app that people get, because any program could then control it.
+driver = ["gpui-kit/driver", "gpui-kit/driver-in-release"]
+
+[dependencies]
+gpui-kit = { version = "1.1.0", features = ["tree-sitter", "tree-sitter-yaml"] }
+pingpong-core = { git = "https://github.com/play-pingpong/pingpong-cli", tag = "v1.1.0" }
+serde = "1.0.230"
+serde_json = "1.0.157"
+
+[dev-dependencies]
+gpui-kit = { version = "1.1.0", features = ["test-support"] }
+
+[profile.release]
+lto = "thin"
+strip = true

@@ -1,0 +1,173 @@
+{
+  "name": "PingPong",
+  "themes": [
+    {
+      "name": "PingPong Light",
+      "mode": "light",
+      "font.size": 13,
+      "mono_font.size": 12,
+      "radius": 6,
+      "colors": {
+        "background": "#fcfaf9",
+        "foreground": "#171412",
+        "border": "#e0dad6",
+        "input.border": "#c3bbb6",
+        "ring": "#fb4414",
+        "caret": "#171412",
+        "primary.background": "#d4380d",
+        "primary.hover.background": "#b82f0a",
+        "primary.active.background": "#b82f0a",
+        "primary.foreground": "#ffffff",
+        "secondary.background": "#efebe8",
+        "secondary.hover.background": "#e0dad6",
+        "secondary.active.background": "#e0dad6",
+        "secondary.foreground": "#171412",
+        "accent.background": "#fdece4",
+        "accent.foreground": "#171412",
+        "muted.background": "#f5f2f0",
+        "muted.foreground": "#635c58",
+        "popover.background": "#ffffff",
+        "popover.foreground": "#171412",
+        "list.background": "#f5f2f0",
+        "list.hover.background": "#efebe8",
+        "list.active.background": "#fb441433",
+        "list.active.border": "#fdece4",
+        "sidebar.background": "#f5f2f0",
+        "sidebar.foreground": "#171412",
+        "sidebar.border": "#e0dad6",
+        "tab_bar.background": "#fcfaf9",
+        "tab.active.foreground": "#171412",
+        "tab.foreground": "#635c58",
+        "title_bar.background": "#f5f2f0",
+        "title_bar.border": "#e0dad6",
+        "link": "#d4380d",
+        "selection.background": "#fb441433",
+        "success.background": "#dbf5d9",
+        "success.foreground": "#146c24",
+        "warning.background": "#fdf0d0",
+        "warning.foreground": "#8a5a00",
+        "danger.background": "#fde4e9",
+        "danger.foreground": "#be123c",
+        "base.green": "#14782a",
+        "base.yellow": "#8a5a00",
+        "base.blue": "#0b5cd5",
+        "base.magenta": "#7a35c9",
+        "base.red": "#be123c"
+      },
+      "highlight": {
+        "editor.foreground": "#171412",
+        "editor.background": "#fcfaf9",
+        "editor.active_line.background": "#fcfaf9",
+        "editor.line_number": "#635c58",
+        "editor.active_line_number": "#635c58",
+        "syntax": {
+          "property": {
+            "color": "#0b4fd6"
+          },
+          "string": {
+            "color": "#0f6e1a"
+          },
+          "number": {
+            "color": "#b53d00"
+          },
+          "boolean": {
+            "color": "#7a35c9"
+          },
+          "constant": {
+            "color": "#7a35c9"
+          },
+          "keyword": {
+            "color": "#7a35c9"
+          },
+          "comment": {
+            "color": "#635c58"
+          }
+        }
+      }
+    },
+    {
+      "name": "PingPong Dark",
+      "mode": "dark",
+      "font.size": 13,
+      "mono_font.size": 12,
+      "radius": 6,
+      "colors": {
+        "background": "#0f0f17",
+        "foreground": "#f4f3f6",
+        "border": "#303038",
+        "input.border": "#45454e",
+        "ring": "#fb4414",
+        "caret": "#f4f3f6",
+        "primary.background": "#d4380d",
+        "primary.hover.background": "#e8481b",
+        "primary.active.background": "#e8481b",
+        "primary.foreground": "#ffffff",
+        "secondary.background": "#2b2b32",
+        "secondary.hover.background": "#303038",
+        "secondary.active.background": "#303038",
+        "secondary.foreground": "#f4f3f6",
+        "accent.background": "#34343b",
+        "accent.foreground": "#f4f3f6",
+        "muted.background": "#1c1b23",
+        "muted.foreground": "#a3a3ad",
+        "popover.background": "#1c1b23",
+        "popover.foreground": "#f4f3f6",
+        "list.background": "#1c1b23",
+        "list.hover.background": "#2b2b32",
+        "list.active.background": "#ffffff33",
+        "list.active.border": "#34343b",
+        "sidebar.background": "#1c1b23",
+        "sidebar.foreground": "#f4f3f6",
+        "sidebar.border": "#303038",
+        "tab_bar.background": "#0f0f17",
+        "tab.active.foreground": "#f4f3f6",
+        "tab.foreground": "#a3a3ad",
+        "title_bar.background": "#1c1b23",
+        "title_bar.border": "#303038",
+        "link": "#d4380d",
+        "selection.background": "#fb441455",
+        "success.background": "#26352a",
+        "success.foreground": "#8ee68c",
+        "warning.background": "#3a3018",
+        "warning.foreground": "#f5c542",
+        "danger.background": "#40222a",
+        "danger.foreground": "#ff8095",
+        "base.green": "#7ee081",
+        "base.yellow": "#f5c542",
+        "base.blue": "#7cc7f5",
+        "base.magenta": "#c9a8fb",
+        "base.red": "#ff8095"
+      },
+      "highlight": {
+        "editor.foreground": "#f4f3f6",
+        "editor.background": "#0f0f17",
+        "editor.active_line.background": "#0f0f17",
+        "editor.line_number": "#a3a3ad",
+        "editor.active_line_number": "#a3a3ad",
+        "syntax": {
+          "property": {
+            "color": "#d7b4f8"
+          },
+          "string": {
+            "color": "#93e68a"
+          },
+          "number": {
+            "color": "#ffad80"
+          },
+          "boolean": {
+            "color": "#7cc7f5"
+          },
+          "constant": {
+            "color": "#7cc7f5"
+          },
+          "keyword": {
+            "color": "#7cc7f5"
+          },
+          "comment": {
+            "color": "#a3a3ad"
+          }
+        }
+      }
+    }
+  ]
+}
