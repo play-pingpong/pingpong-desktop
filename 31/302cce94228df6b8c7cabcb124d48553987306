@@ -1,0 +1,56 @@
+src/window/run.rs
+  s_5832d11cdbb10c::t_4dcd3bc8feb31f 1-28,30-170,172-192,194-383,385-790,792-860,862-965,973-1029,1031-1064,1071-1356,1358-1385,1387-1590,1592-1724,1726-1728
+  s_5832d11cdbb10c::t_717dbb8dfcbe5c 29,171,193,384,791,861,966-972,1030,1065-1070,1357,1386,1591,1725
+  s_5832d11cdbb10c::t_70673083b990eb 1729-1739
+src/window/picker.rs
+  s_5832d11cdbb10c::t_717dbb8dfcbe5c 168,170-171
+  s_5832d11cdbb10c::t_4dcd3bc8feb31f 1-167,169,172-173
+src/space.rs
+  s_5832d11cdbb10c::t_4dcd3bc8feb31f 4,9,15,75-76,253-260,265-268,271,575-644
+  s_5832d11cdbb10c::t_d5a7b34189351e 645
+src/history.rs
+  s_5832d11cdbb10c::t_4dcd3bc8feb31f 10,95,99,103-125,127,130-131,193-194,200
+src/window/history.rs
+  s_5832d11cdbb10c::t_4dcd3bc8feb31f 18,36,40-44,46,56-58,75-78,89-93,165
+src/window/library.rs
+  s_5832d11cdbb10c::t_4dcd3bc8feb31f 14,80-81,122,934-947
+src/window/bar.rs
+  s_5832d11cdbb10c::t_4dcd3bc8feb31f 17,193-204
+src/window/suites.rs
+  s_5832d11cdbb10c::t_8f135567af45d9 102
+  s_5832d11cdbb10c::t_4dcd3bc8feb31f 1-101,103-607
+  s_5832d11cdbb10c::t_2f05ac9320d172 608-611
+src/window/tabs.rs
+  s_5832d11cdbb10c::t_4dcd3bc8feb31f 3,6,11,21,27,30,56,88-92,131-133
+src/window.rs
+  s_5832d11cdbb10c::t_4dcd3bc8feb31f 6-7,10,33,40,42-43,138-143,241-243,310,320-322,385-386,388-390,448,496-498,545,548-551,601,659-661,876,889-910,1199
+  s_5832d11cdbb10c::t_8f135567af45d9 2354-2468
+  s_5832d11cdbb10c::t_7f381d2aedad7f 2469-2483
+src/main.rs
+  s_5832d11cdbb10c::t_717dbb8dfcbe5c 47-48
+  s_5832d11cdbb10c::t_014b57f365a0bd 9-10,46,49
+README.md
+  s_5832d11cdbb10c::t_f3fa8b51d0877e 22-23,55
+src/project.rs
+  s_5832d11cdbb10c::t_579fcb8811f688 71,193,197-207,463,484,616-620,630,657-661,941-948,967-973
+src/rows.rs
+  s_5832d11cdbb10c::t_aef95adc229b7c 1-114
+src/run.rs
+  s_5832d11cdbb10c::t_6a3ad964a2f531 1-561
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "31302cce94228df6b8c7cabcb124d48553987306",
+  "prompts": {},
+  "sessions": {
+    "s_5832d11cdbb10c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "cda606fc-e307-4043-b315-976997d5038f",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Devendra Pratap <dps.manit@gmail.com>"
+    }
+  }
+}
