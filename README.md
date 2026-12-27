@@ -19,14 +19,21 @@ Secret variables have no value yet, so requests that need one can't be sent.
 
 ## Development
 
-You need a Mac, the newest [Rust](https://www.rust-lang.org/tools/install), and Xcode for the graphics.
+You need a Mac, Xcode for the graphics, and [mise](https://mise.jdx.dev), which installs everything else, such as Rust and [just](https://just.systems):
+
+```bash
+mise install
+```
 
 | Command | What it does |
 |---|---|
-| `cargo run -- <folder>` | Starts the app with a project |
-| `cargo test` | Runs all tests |
-| `cargo fmt` and `cargo clippy --all-targets` | Format the code and find common mistakes |
-| `packaging/bundle.sh` | Builds `dist/PingPong.app` |
+| `just run <folder>` | Starts the app with a project, or with the last one |
+| `just test` | Runs all tests |
+| `just fmt` | Formats the code |
+| `just check` | Checks the format, looks for common mistakes and runs all tests, as before a pull request |
+| `just build` | Builds `dist/PingPong.app` |
+| `just open` | Builds it and opens it |
+| `just clean` | Deletes everything that was built |
 
 The window is made with [GPUI](https://gpui.rs) and [GPUI Kit](https://gpui-kit.com). `src/project.rs` opens folders and sends requests and knows nothing about the window in `src/window.rs`.
 
