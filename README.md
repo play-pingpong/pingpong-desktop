@@ -23,6 +23,8 @@ It is at its very beginning, and there is no download yet.
 - Make test suites, which the PingPong command line can run too
 - Bring collections from Postman, and make one from an OpenAPI or Swagger description. You see what comes in and where it sends requests before anything is added.
 - Move a collection from one project to another
+- Work with a response: filter it by path, see its cookies and images, and click a value to save it as a variable or to check it
+- Cancel a request that takes too long
 - Export a project as a zip file, and import one, also from the web app
 - Look back at what you sent from a project and what came back, and send it again. The history stays on your Mac and never gets into the project. You can switch it off or clear it in the settings.
 - Keep several requests open in tabs

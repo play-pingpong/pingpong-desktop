@@ -24,8 +24,8 @@ use gpui_kit::*;
 
 use space::Store;
 use window::{
-    CloseTab, EditEnvironments, ImportFile, Main, NewProject, NewRequest, OpenFolder, Preferences,
-    SaveAnswer, SaveRequest, SearchAll, Send,
+    CancelSend, CloseTab, EditEnvironments, ImportFile, Main, NewProject, NewRequest, OpenFolder,
+    Preferences, SaveAnswer, SaveRequest, SearchAll, Send,
 };
 
 actions!(
@@ -48,13 +48,16 @@ gpui_kit::assets::icon_assets!(
     [
         ArrowDown,
         ArrowUp,
+        Bookmark,
         Clock,
+        Code,
         Download,
         FolderPlus,
         FolderSearch,
         Funnel,
         Layers,
         Lock,
+        ListChecks,
         LockOpen,
         Pause,
         Pencil,
@@ -65,6 +68,7 @@ gpui_kit::assets::icon_assets!(
         Square,
         Trash,
         Upload,
+        TextWrap,
         X
     ]
 );
@@ -171,6 +175,7 @@ fn add_menus(cx: &mut App) {
         KeyBinding::new("cmd-e", EditEnvironments, None),
         KeyBinding::new("cmd-enter", Send, None),
         KeyBinding::new("cmd-shift-s", SaveAnswer, None),
+        KeyBinding::new("cmd-.", CancelSend, None),
         KeyBinding::new("cmd-,", Preferences, None),
         KeyBinding::new("cmd-shift-p", SearchAll, None),
     ]);
@@ -212,6 +217,7 @@ fn add_menus(cx: &mut App) {
         ]),
         Menu::new("Request").items([
             MenuItem::action("Send", Send),
+            MenuItem::action("Cancel", CancelSend),
             MenuItem::action("Edit Environments…", EditEnvironments),
         ]),
         Menu::new("View").items([MenuItem::action("Enter Full Screen", FullScreen)]),

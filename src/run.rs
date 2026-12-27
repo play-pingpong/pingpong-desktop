@@ -235,8 +235,14 @@ impl Plan {
                     control.tell(Event::Started(position));
                     let target = &self.targets[position % self.targets.len()];
                     let environment = self.environment.clone();
-                    let mut answer =
-                        opened.send(&target.id, environment, secrets, &session, &tokens);
+                    let mut answer = opened.send(
+                        &target.id,
+                        environment,
+                        secrets,
+                        &session,
+                        &tokens,
+                        &control.is_stopped,
+                    );
                     let item = self.judge(target, &mut answer, &savers);
                     let is_fine = item.outcome == Outcome::Passed;
                     if self.stops && !is_fine {

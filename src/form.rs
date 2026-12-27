@@ -193,6 +193,55 @@ impl Form {
         }
     }
 
+    /// Saves a value from the response for the requests after this one, and returns the name it gets
+    pub fn save_value(
+        &mut self,
+        name: &str,
+        expression: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> String {
+        let taken = |name: &str| {
+            let mut saves = self.draft.saves.iter();
+            saves.any(|save| save["variable"]["name"] == name)
+        };
+        let names = (2..).map(|count| format!("{name}_{count}"));
+        let mut names = std::iter::once(name.to_string()).chain(names);
+        let name = names.find(|name| !taken(name)).unwrap_or_default();
+        let mut save = crate::checks::new_save();
+        save["selector"]["expression"] = expression.into();
+        save["variable"]["name"] = name.clone().into();
+        self.draft.saves.push(save);
+        self.section = Section::After;
+        self.changed(None, window, cx);
+        name
+    }
+
+    /// Checks from now on that a value of the response is the same
+    pub fn check_value(
+        &mut self,
+        expression: &str,
+        value: &Value,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (operator, expected) = match value {
+            Value::Null => ("isNull", None),
+            Value::String(text) => ("eq", Some(crate::checks::quote(text))),
+            other => ("eq", Some(other.to_string())),
+        };
+        let mut check = Entry::from_iter([
+            ("expression".into(), expression.into()),
+            ("operator".into(), operator.into()),
+        ]);
+        if let Some(expected) = expected {
+            check.insert("value".into(), expected.into());
+        }
+        self.draft.checks.push(check);
+        self.section = Section::After;
+        self.changed(None, window, cx);
+    }
+
     fn changed(&mut self, typing: Option<EntityId>, window: &mut Window, cx: &mut Context<Self>) {
         self.sync(typing, window, cx);
         cx.emit(FormEvent::Changed);

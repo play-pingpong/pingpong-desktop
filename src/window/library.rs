@@ -218,8 +218,8 @@ impl Main {
         if let Some(answer) = self.answers.remove(&old) {
             self.answers.insert(new.clone(), answer);
         }
-        if self.sending.remove(&old) {
-            self.sending.insert(new.clone());
+        if let Some(sending) = self.sending.remove(&old) {
+            self.sending.insert(new.clone(), sending);
         }
         for (id, _) in self.waiting.iter_mut().filter(|(id, _)| *id == old) {
             *id = new.clone();
