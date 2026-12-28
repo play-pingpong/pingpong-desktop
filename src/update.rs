@@ -14,6 +14,7 @@ use pingpong_core::{Certificates, Client, Incoming, Outgoing};
 const OURS: &str = "anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = \"BZ2JB93F6F\"";
 const NAME: &str = "app.playpingpong.desktop";
 pub const DOWNLOADS: &str = "https://www.playpingpong.app/downloads";
+pub const CHANGES: &str = "https://www.playpingpong.app/changelog";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 fn numbers(version: &str) -> Option<Vec<u32>> {

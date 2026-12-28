@@ -27,7 +27,10 @@ With `--features driver` and `GPUI_KIT_DRIVER=stdin`, the app takes commands suc
 2. Start the workflow [Release](https://github.com/play-pingpong/pingpong-desktop/actions/workflows/release.yml) on `trunk`. It signs the app, lets Apple check it, and puts `PingPong.dmg` in a draft on the releases page.
 3. Open that file on a Mac that has never seen PingPong.
 4. Publish the draft. The button on the website always takes the file from the latest release, so don't mark it as a pre-release.
-5. Set `MAC_VERSION` in `src/data/desktop.ts` of the [website](https://github.com/play-pingpong/pingpong-website). Its download button then leads to the new file, and every app from 0.2.0 on updates itself to it. Older ones say that a new one is there. Do this last, because the apps look for the file right away.
+
+That is all. When the draft is published, the workflow **Published** has the website built again, which then takes the version and `CHANGELOG.md` from the release: for the download button, for [the changelog](https://www.playpingpong.app/changelog), and for the updates of the app from 0.2.0 on. Older apps say that a new one is there. If something went wrong, the workflow says so and can be started again by hand.
+
+It needs the secret `WEBSITE_DEPLOY_HOOK` of this repository. That is an address which can only start a build of the website. It comes from Cloudflare, under **pingpong-website**, **Settings**, **Builds**, **Deploy Hooks**, for the branch `trunk`.
 
 The workflow needs these secrets in the [environment](https://github.com/play-pingpong/pingpong-desktop/settings/environments) `release`, which only `trunk` can use:
 

@@ -98,6 +98,8 @@ pub struct Main {
     problem: Option<SharedString>,
     /// A newer version that somebody can get
     update: Option<Update>,
+    /// This is the first start after an update
+    is_updated: bool,
     /// A problem that stays until the app starts again
     notice: Option<SharedString>,
     store: Store,
@@ -241,6 +243,7 @@ impl Main {
             session: None,
             problem: None,
             update: None,
+            is_updated: false,
             notice: None,
             store,
             state,
@@ -294,6 +297,8 @@ impl Main {
         this.focus.focus(window, cx);
         this.enter(window, cx);
         this.notice = problem.map(Into::into);
+        this.is_updated = this.state.version != update::VERSION;
+        this.state.version = update::VERSION.into();
         this.look_for_update(cx);
         if let Some(folder) = folder {
             this.accept(vec![folder], window, cx);

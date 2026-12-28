@@ -7,7 +7,8 @@ What is new for the people who use the app. The part of a version is the text of
 PingPong updates itself from now on.
 
 - A new version is loaded in the background and put in place when you quit. **Restart to update** at the bottom does it right away. You can switch it off in the settings.
-- Before that, the app checks that the new version really comes from us, with the signature that Apple checks too.
+- Before a new version is put in place, the app checks that it really comes from us, with the signature that Apple checks too.
+- **What's New** in the Help menu shows what each version brought. After an update, there is a link at the bottom.
 
 You have 0.1.0? It can't do this yet, so please download this version one last time and drag it to Applications. Your projects, history and settings stay.
 
