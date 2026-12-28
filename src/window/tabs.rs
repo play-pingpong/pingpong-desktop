@@ -18,6 +18,7 @@ use crate::form::CONTROL;
 use crate::history;
 use crate::project::{Opened, is_draft, is_run, method_and_url, owner_of, short_path};
 use crate::space;
+use crate::update::Update;
 
 impl Main {
     /// Looking through the list uses one tab for all, until somebody works with the request in it
@@ -413,12 +414,16 @@ impl Main {
                     .child(div().size_2().rounded_full().bg(color))
                     .child(text),
             )
-            .children(self.update.as_ref().map(|version| {
-                Button::new("update")
-                    .link()
-                    .xsmall()
-                    .label(format!("PingPong {version} is there"))
-                    .on_click(|_, _, cx| cx.open_url(crate::update::DOWNLOADS))
+            .children(self.update.as_ref().map(|update| {
+                let button = Button::new("update").link().xsmall();
+                match update {
+                    Update::Ready { version, .. } => button
+                        .label(format!("Restart to update to {version}"))
+                        .on_click(|_, _, cx| cx.restart()),
+                    Update::ByHand { version } => button
+                        .label(format!("PingPong {version} is there"))
+                        .on_click(|_, _, cx| cx.open_url(crate::update::DOWNLOADS)),
+                }
             }))
             .children(shown)
             .children(answer.map(|answer| answer.charset()))

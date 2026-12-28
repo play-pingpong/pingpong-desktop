@@ -42,7 +42,7 @@ use crate::project::{
 use crate::run::PastRun;
 use crate::space::{self, State, Store};
 use crate::tabs::tab_row;
-use crate::update;
+use crate::update::{self, Update};
 use library::Job;
 use response::Sending;
 
@@ -63,6 +63,8 @@ actions!(
         EditEnvironments
     ]
 );
+
+const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// What the side shows
 #[derive(Clone, Copy, PartialEq)]
@@ -95,7 +97,7 @@ pub struct Main {
     session: Option<Arc<Session>>,
     problem: Option<SharedString>,
     /// A newer version that somebody can get
-    update: Option<String>,
+    update: Option<Update>,
     /// A problem that stays until the app starts again
     notice: Option<SharedString>,
     store: Store,
@@ -207,9 +209,9 @@ impl Main {
                 FormEvent::Send => this.send(&Send, window, cx),
             }),
             // There is no time to wait or ask any more, so what isn't saved yet is saved right away
-            cx.on_release(|this, _| this.save_now()),
+            cx.on_release(|this, _| this.finish()),
             cx.on_app_quit(|this, _| {
-                this.save_now();
+                this.finish();
                 async {}
             }),
             cx.observe_in(&tree, window, |this, tree, window, cx| {
@@ -299,22 +301,47 @@ impl Main {
         this
     }
 
-    /// Once for each start, and never while somebody works on the app itself
+    /// At the start and once a day, because some people never quit the app
     fn look_for_update(&self, cx: &mut Context<Self>) {
-        let is_built = !cfg!(any(test, debug_assertions, feature = "driver"));
-        if !is_built || !self.state.settings.looks_for_updates {
-            return;
-        }
-        let found = cx.background_executor().spawn(async { update::look() });
+        let Some(site) = update::site() else { return };
         cx.spawn(async move |this, cx| {
-            let found = found.await;
-            this.update(cx, |this, cx| {
-                this.update = found;
-                cx.notify();
-            })
-            .ok();
+            loop {
+                let asked = this.read_with(cx, |this, _| {
+                    let have = this
+                        .update
+                        .as_ref()
+                        .map_or(update::VERSION, Update::version);
+                    let looks = this.state.settings.looks_for_updates;
+                    looks.then(|| (have.to_string(), this.store.0.join("Update")))
+                });
+                let Ok(asked) = asked else { return };
+                if let Some((have, folder)) = asked {
+                    let site = site.clone();
+                    let look = async move { update::look(&site, &have, folder) };
+                    let found = cx.background_executor().spawn(look).await;
+                    let show = this.update(cx, |this, cx| {
+                        // Somebody can have switched it off in the meantime
+                        if found.is_some() && this.state.settings.looks_for_updates {
+                            this.update = found;
+                            cx.notify();
+                        }
+                    });
+                    if show.is_err() {
+                        return;
+                    }
+                }
+                cx.background_executor().timer(DAY).await;
+            }
         })
         .detach();
+    }
+
+    /// The last thing the app does
+    fn finish(&mut self) {
+        self.save_now();
+        if let Some(Update::Ready { version, folder }) = self.update.take() {
+            update::install(&version, &folder);
+        }
     }
 
     fn read_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {

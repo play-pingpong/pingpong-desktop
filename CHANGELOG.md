@@ -2,6 +2,19 @@
 
 What is new for the people who use the app. The part of a version is the text of its release.
 
+## 0.2.0 (beta)
+
+PingPong updates itself from now on.
+
+- A new version is loaded in the background and put in place when you quit. **Restart to update** at the bottom does it right away. You can switch it off in the settings.
+- Before that, the app checks that the new version really comes from us, with the signature that Apple checks too.
+
+You have 0.1.0? It can't do this yet, so please download this version one last time and drag it to Applications. Your projects, history and settings stay.
+
+For macOS 13 or newer and Macs with an Apple chip.
+
+**Not there yet:** GraphQL and forms with files can only be changed in the request's file, and OAuth 2.0 can't sign in through the browser.
+
 ## 0.1.0 (first beta)
 
 Send requests, keep them in collections as plain files on your Mac, and run them as tests.

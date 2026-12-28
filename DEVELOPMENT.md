@@ -27,7 +27,7 @@ With `--features driver` and `GPUI_KIT_DRIVER=stdin`, the app takes commands suc
 2. Start the workflow [Release](https://github.com/play-pingpong/pingpong-desktop/actions/workflows/release.yml) on `trunk`. It signs the app, lets Apple check it, and puts `PingPong.dmg` in a draft on the releases page.
 3. Open that file on a Mac that has never seen PingPong.
 4. Publish the draft. The button on the website always takes the file from the latest release, so don't mark it as a pre-release.
-5. Set `MAC_VERSION` in `src/data/desktop.ts` of the [website](https://github.com/play-pingpong/pingpong-website). Its download button then leads to the new file, and every app with an older version says that a new one is there.
+5. Set `MAC_VERSION` in `src/data/desktop.ts` of the [website](https://github.com/play-pingpong/pingpong-website). Its download button then leads to the new file, and every app from 0.2.0 on updates itself to it. Older ones say that a new one is there. Do this last, because the apps look for the file right away.
 
 The workflow needs these secrets in the [environment](https://github.com/play-pingpong/pingpong-desktop/settings/environments) `release`, which only `trunk` can use:
 

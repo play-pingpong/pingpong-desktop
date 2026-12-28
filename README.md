@@ -33,7 +33,7 @@ Download **[PingPong.dmg](https://github.com/play-pingpong/pingpong-desktop/rele
 1. Open the file and drag PingPong to Applications.
 2. Start it, and send your first request. To look around first, choose **Look at an example**.
 
-You need macOS 13 or newer and a Mac with an Apple chip. The app is signed and notarized by Apple.
+You need macOS 13 or newer and a Mac with an Apple chip. The app is signed and notarized by Apple, and updates itself.
 
 ## How it works
 
@@ -70,7 +70,7 @@ The files follow the open [OpenCollection](https://www.opencollection.com/) stan
 - Requests go straight from your Mac to your API. There is no server of ours in between, no account and no tracking.
 - The history and unsaved requests stay in `~/Library/Application Support/PingPong` and never get into a project.
 - The files of a project have only the names of secret variables.
-- At each start, the app asks our website for the latest version and sends nothing about you. You can switch this off in the settings.
+- At the start and once a day, the app asks our website for the latest version. It loads a new one from GitHub, and sends nothing about you. You can switch this off in the settings.
 
 ## Roadmap
 
@@ -78,7 +78,6 @@ This is a beta. You can work with it every day, and these are still missing:
 
 - GraphQL and forms with files. For now, you change them in the request's file.
 - OAuth 2.0 with a sign-in in the browser. A client's own secret works.
-- Automatic updates. For now, the app says when a new version is there.
 - Macs with an Intel chip, Windows and Linux
 
 The [roadmap](https://www.playpingpong.app/roadmap) has the whole picture, and [CHANGELOG.md](CHANGELOG.md) what is new.
