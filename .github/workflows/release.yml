@@ -14,7 +14,8 @@ concurrency: release
 jobs:
   mac:
     name: Mac
-    runs-on: macos-latest
+    # Macs with an Apple chip are often all taken at GitHub, and then a release never starts. This one builds for them too.
+    runs-on: macos-26-intel
     environment: release
     timeout-minutes: 90
     permissions:
@@ -45,7 +46,7 @@ jobs:
       - uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d # v5.7.1
       - run: just check
       # The code of other packages runs while they are built, so no secret is around yet
-      - run: mise exec -- cargo build --release --locked
+      - run: mise exec -- cargo build --release --locked --target aarch64-apple-darwin
       - name: Put the certificate and the sign-in for Apple in a keychain
         env:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
