@@ -18,6 +18,8 @@ use crate::run::Setup;
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct State {
+    /// The version of the app that was here the last time. Nothing from before 0.2.0.
+    pub version: String,
     pub settings: Settings,
     pub active: usize,
     pub spaces: Vec<Space>,
@@ -147,7 +149,11 @@ impl Store {
                 fs::rename(&path, self.0.join("state.damaged.json")).ok();
                 State::default()
             }),
-            Err(_) => State::default(),
+            // For somebody new, nothing is new
+            Err(_) => State {
+                version: crate::update::VERSION.into(),
+                ..Default::default()
+            },
         };
         if state.spaces.is_empty() {
             let folders = fs::read_dir(self.0.join("workspaces"))

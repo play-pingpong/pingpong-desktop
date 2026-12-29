@@ -91,5 +91,5 @@ jobs:
             exit 1
           fi
           gh release delete "v$VERSION" --yes 2> /dev/null || true
-          gh release create "v$VERSION" dist/PingPong.dmg --draft --target "$GITHUB_SHA" \
+          gh release create "v$VERSION" dist/PingPong.dmg dist/update/* --draft --target "$GITHUB_SHA" \
             --title "PingPong $VERSION for Mac" --notes-file notes.md

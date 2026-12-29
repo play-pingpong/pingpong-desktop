@@ -18,6 +18,7 @@ use crate::form::CONTROL;
 use crate::history;
 use crate::project::{Opened, is_draft, is_run, method_and_url, owner_of, short_path};
 use crate::space;
+use crate::update::{CHANGES, DOWNLOADS, Update, VERSION};
 
 impl Main {
     /// Looking through the list uses one tab for all, until somebody works with the request in it
@@ -413,12 +414,37 @@ impl Main {
                     .child(div().size_2().rounded_full().bg(color))
                     .child(text),
             )
-            .children(self.update.as_ref().map(|version| {
-                Button::new("update")
+            .children((self.is_updated && self.update.is_none()).then(|| {
+                Button::new("whats-new")
                     .link()
                     .xsmall()
-                    .label(format!("PingPong {version} is there"))
-                    .on_click(|_, _, cx| cx.open_url(crate::update::DOWNLOADS))
+                    .label(format!("What's new in {VERSION}"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.is_updated = false;
+                        cx.open_url(CHANGES);
+                        cx.notify();
+                    }))
+            }))
+            .children(self.update.as_ref().map(|update| {
+                let (version, changes) = (update.version(), update.changes());
+                let button = Button::new("update").link().xsmall();
+                h_flex()
+                    .gap_3()
+                    .child(
+                        Button::new("update-changes")
+                            .link()
+                            .xsmall()
+                            .label("What's new")
+                            .on_click(move |_, _, cx| cx.open_url(&changes)),
+                    )
+                    .child(match update {
+                        Update::Ready(_) => button
+                            .label(format!("Restart to update to {version}"))
+                            .on_click(cx.listener(|this, _, _, cx| this.restart_to_update(cx))),
+                        Update::ByHand { .. } => button
+                            .label(format!("PingPong {version} is there"))
+                            .on_click(|_, _, cx| cx.open_url(DOWNLOADS)),
+                    })
             }))
             .children(shown)
             .children(answer.map(|answer| answer.charset()))

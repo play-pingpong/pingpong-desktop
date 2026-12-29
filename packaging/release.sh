@@ -1,5 +1,6 @@
 #!/bin/sh
-# Makes dist/PingPong.dmg for other people's Macs: signed, checked by Apple, and ready to download. It publishes nothing.
+# Makes dist/PingPong.dmg for other people's Macs, and dist/update for the apps that they have already: signed, checked by
+# Apple, and ready to download. It publishes nothing.
 set -eu
 cd "$(dirname "$0")/.."
 # The name under which your sign-in for Apple is in the keychain, see DEVELOPMENT.md
@@ -19,9 +20,15 @@ if [ -z "$SIGN_AS" ]; then
   echo "There is no Developer ID Application certificate in your keychain." >&2
   exit 1
 fi
+if ! notary history > /dev/null 2>&1; then
+  echo "Apple can't check the app yet, and other Macs would refuse it." >&2
+  echo "Sign in once, as DEVELOPMENT.md says, and run this again." >&2
+  exit 1
+fi
 export SIGN_AS
 packaging/bundle.sh
-codesign --verify --strict --deep dist/PingPong.app
+NOTARY_PROFILE=$profile packaging/pack.sh
+xcrun stapler validate dist/PingPong.app
 
 disk=$(mktemp -d)
 cp -R dist/PingPong.app "$disk/"
@@ -31,11 +38,6 @@ hdiutil create -quiet -volname PingPong -srcfolder "$disk" -format ULFO dist/Pin
 rm -rf "$disk"
 codesign --sign "$SIGN_AS" --timestamp dist/PingPong.dmg
 
-if ! notary history > /dev/null 2>&1; then
-  echo "dist/PingPong.dmg is signed, but Apple hasn't checked it, so other Macs refuse it." >&2
-  echo "Sign in once, as DEVELOPMENT.md says, and run this again." >&2
-  exit 1
-fi
 answer=$(notary submit dist/PingPong.dmg --wait 2>&1) || true
 echo "$answer"
 if ! echo "$answer" | grep -q "status: Accepted"; then
@@ -47,4 +49,4 @@ fi
 xcrun stapler staple dist/PingPong.dmg
 xcrun stapler validate dist/PingPong.dmg
 spctl --assess --type open --context context:primary-signature --verbose dist/PingPong.dmg
-shasum -a 256 dist/PingPong.dmg
+shasum -a 256 dist/PingPong.dmg dist/update/*

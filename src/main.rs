@@ -42,6 +42,7 @@ actions!(
         Zoom,
         FullScreen,
         Website,
+        Changes,
         Licenses
     ]
 );
@@ -93,6 +94,7 @@ impl AssetSource for Icons {
 }
 
 fn main() {
+    update::start();
     let home = std::env::home_dir().unwrap_or_default();
     let mut store = Store(home.join("Library/Application Support/PingPong"));
     let (state, problem) = match store.load() {
@@ -158,6 +160,7 @@ fn add_menus(cx: &mut App) {
     cx.on_action(|_: &Hide, cx| cx.hide());
     cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
     cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
+    cx.on_action(|_: &Changes, cx| cx.open_url(update::CHANGES));
     cx.on_action(|_: &Website, cx| cx.open_url("https://www.playpingpong.app"));
     cx.on_action(|_: &Licenses, cx| {
         // Only an app for other people has this file
@@ -240,6 +243,7 @@ fn add_menus(cx: &mut App) {
             MenuItem::action("Zoom", Zoom),
         ]),
         Menu::new("Help").items([
+            MenuItem::action("What's New", Changes),
             MenuItem::action("PingPong Website", Website),
             MenuItem::action("Licenses of Other Software", Licenses),
         ]),

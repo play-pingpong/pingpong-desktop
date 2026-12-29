@@ -113,10 +113,13 @@ impl Main {
             let looks = main.clone();
             let looks = Switch::new("looks-for-updates")
                 .checked(settings.looks_for_updates)
-                .accessibility_label("Look for new versions")
+                .accessibility_label("Update automatically")
                 .on_change(move |is_on: &bool, window, cx| {
                     let is_on = *is_on;
                     looks.update(cx, |main, cx| {
+                        if !is_on {
+                            main.update = None;
+                        }
                         main.set(|settings| settings.looks_for_updates = is_on, window, cx)
                     })
                 });
@@ -162,9 +165,9 @@ impl Main {
                     ))
                     .child(heading("This app"))
                     .child(row(
-                        "Look for new versions",
+                        "Update automatically",
                         Some(format!(
-                            "You have PingPong {}. Each start asks our website for the latest one, and sends nothing about you.",
+                            "You have PingPong {}. The app asks our website once a day for a newer one, and sends nothing about you. It is put in place when you quit.",
                             crate::update::VERSION
                         )),
                         looks,

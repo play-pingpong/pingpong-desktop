@@ -1,0 +1,39 @@
+# Runs when somebody publishes a release. The website asks GitHub for the latest version while it is built, so all it
+# takes is a build. Then the download button, the changelog and the updates of the app lead to the new version.
+name: Published
+
+on:
+  release:
+    types: [published]
+  # To try it again, for the latest release
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  website:
+    name: Website
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Build the website again, and wait until it offers this version
+        env:
+          # An address that can only start a build of the website, see DEVELOPMENT.md
+          HOOK: ${{ secrets.WEBSITE_DEPLOY_HOOK }}
+          TAG: ${{ github.event.release.tag_name }}
+          RELEASES: https://github.com/${{ github.repository }}/releases
+        run: |
+          [ -n "$HOOK" ] || { echo "WEBSITE_DEPLOY_HOOK isn't set yet, see DEVELOPMENT.md"; exit 1; }
+          latest() { curl -sS -o /dev/null -w '%{redirect_url}' "$RELEASES/latest" | sed 's#.*/tag/##'; }
+          tag=${TAG:-$(latest)}
+          # GitHub can need a moment, and the website would then take the version before
+          for _ in $(seq 20); do [ "$(latest)" = "$tag" ] && break; sleep 5; done
+          [ "$(latest)" = "$tag" ] || { echo "$tag isn't the latest release, so the website stays as it is"; exit 1; }
+          curl -fsS -o /dev/null -X POST "$HOOK"
+          for _ in $(seq 40); do
+            offered=$(curl -sS --max-time 10 https://www.playpingpong.app/desktop.json | jq -r .version || true)
+            [ "v$offered" = "$tag" ] && { echo "The website offers $tag"; exit 0; }
+            sleep 15
+          done
+          echo "The website still offers $offered. Look at its builds on Cloudflare."
+          exit 1
