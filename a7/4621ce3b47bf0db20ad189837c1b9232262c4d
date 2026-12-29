@@ -1,0 +1,46 @@
+.github/workflows/release.yml
+  s_634943b9c0ae60::t_f5da7214e798c4 94
+Cargo.lock
+  s_634943b9c0ae60::t_a90cd788169df8 1460-1470,5503-5504,6737-6747,7062-7072,7667-7672,7775,7878,7892,7906-7937,7973-7982,9094-9099,9571-9584,9599,9626-9637
+Cargo.toml
+  s_634943b9c0ae60::t_ab5d19bd112c91 24-25
+DEVELOPMENT.md
+  s_634943b9c0ae60::t_a9969545e60132 17,27-28,31,33,35-37
+justfile
+  s_634943b9c0ae60::t_f1c8e4a9a6d6e8 41
+packaging/PingPong.entitlements
+  s_634943b9c0ae60::t_e376bede3adcf8 1-6
+packaging/pack.sh
+  s_634943b9c0ae60::t_1dbcdb93d58295 1-24
+packaging/release.sh
+  s_634943b9c0ae60::t_b675104c3c1838 2-3,23-27,30-31,52
+src/main.rs
+  s_634943b9c0ae60::t_9683c3a05c31dc 97
+src/update.rs
+  s_634943b9c0ae60::t_61bfa51f48610b 1-3,9,12-15,26,28-29,34-40,44-45,48-52,66-69,72,74-86,89-114,118-163,171-234,286-329
+src/window.rs
+  s_634943b9c0ae60::t_367a7623fff433 347-366
+src/window/tabs.rs
+  s_634943b9c0ae60::t_cc447f3864c163 429,431-447
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a74621ce3b47bf0db20ad189837c1b9232262c4d",
+  "prompts": {},
+  "humans": {
+    "h_95aea6b4aa8772": {
+      "author": "Devendra Pratap <dps.manit@gmail.com>"
+    }
+  },
+  "sessions": {
+    "s_634943b9c0ae60": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "50c58d5b-1271-4317-b443-9899b05eb3f2",
+        "model": "headless"
+      },
+      "human_author": "Devendra Pratap <dps.manit@gmail.com>"
+    }
+  }
+}
