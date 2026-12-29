@@ -1,0 +1,60 @@
+.github/workflows/test.yml
+  s_634943b9c0ae60::t_7a161923634c77 1,13-24,29-30
+Cargo.lock
+  s_634943b9c0ae60::t_d09911053972e1 1038-1048,3594-3617,5532,5538,7640-7654,7861-7866
+Cargo.toml
+  s_634943b9c0ae60::t_d0c77e6d69f768 31-34
+packaging/linux.sh
+  s_634943b9c0ae60::t_71063c64d1425d 1-7
+src/history.rs
+  s_634943b9c0ae60::t_d9ca9932c817d0 188
+src/main.rs
+  s_634943b9c0ae60::t_3cf0032a8ac414 13,29,100,107-110,184,187-188,190-200
+src/space.rs
+  s_634943b9c0ae60::t_8984d26dcc2cc8 31
+src/system.rs
+  s_634943b9c0ae60::t_bac3bcc9187efe 1-142
+src/update.rs
+  s_634943b9c0ae60::t_a6949cd545f55f 10,15-18,166,173,179,204-207,209,211-213,215-216
+src/update/macos.rs
+  s_634943b9c0ae60::t_de52f2f1d7c974 1-148
+src/window.rs
+  s_634943b9c0ae60::t_8bfd2927fae706 1292,1378,1402,1412,1423,1573,1617,1724,1742,1774,1787-1788,1828,1894,1906,1930,1937,1942,1979,1994,2061,2068,2113,2150,2153,2161,2165,2264,2359,2408,2447,2465,2524
+src/window/bar.rs
+  s_634943b9c0ae60::t_1e74c9318aa2ee 21,63,71-78
+src/window/environment.rs
+  s_634943b9c0ae60::t_34a3a2112b7e4b 25-26,69-71,345,659,748,751,775,778
+src/window/history.rs
+  s_634943b9c0ae60::t_36dc7ee7d089c6 22,26,153
+src/window/library.rs
+  s_634943b9c0ae60::t_f6017cc624e405 22,58,573,583,700,1063,1065,1185,1215,1231,1235-1237
+src/window/response.rs
+  s_634943b9c0ae60::t_6f627f6ad22c34 26,562
+src/window/run.rs
+  s_634943b9c0ae60::t_af9da6c5746969 27,34
+src/window/settings.rs
+  s_634943b9c0ae60::t_bd99a13560601c 16,144
+src/window/tabs.rs
+  s_634943b9c0ae60::t_08a877b4d5995f 21,102,106,132
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "76c309ed51fb1dec116f8e425a24dc289ca115b6",
+  "prompts": {},
+  "humans": {
+    "h_95aea6b4aa8772": {
+      "author": "Devendra Pratap <dps.manit@gmail.com>"
+    }
+  },
+  "sessions": {
+    "s_634943b9c0ae60": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "50c58d5b-1271-4317-b443-9899b05eb3f2",
+        "model": "headless"
+      },
+      "human_author": "Devendra Pratap <dps.manit@gmail.com>"
+    }
+  }
+}
