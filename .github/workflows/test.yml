@@ -18,7 +18,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: Mac, on: macos-latest }
+          # Macs with an Apple chip are often all taken at GitHub
+          - { name: Mac, on: macos-26-intel }
           - { name: Windows, on: windows-latest }
           # The oldest one, because an app only runs on a Linux that is as new as the one it was built on
           - { name: Linux, on: ubuntu-22.04 }
