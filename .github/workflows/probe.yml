@@ -41,6 +41,7 @@ jobs:
             $i.Save("$PWD\shots\$name.png")
           }
           mkdir shots | Out-Null
+          (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 2
           Start-Process dist\PingPong-Setup.exe
           Start-Sleep 5; Shot installing
           Start-Sleep 25; Shot installed
@@ -56,4 +57,37 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: shots
+          path: shots
+
+  appimage:
+    name: Linux start
+    needs: probe
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: Linux
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb openbox imagemagick xdotool mesa-vulkan-drivers > /dev/null
+          chmod +x PingPong.AppImage
+          mkdir shots
+          cat > go.sh <<'E'
+          openbox & sleep 1
+          ./PingPong.AppImage > app.txt 2>&1 &
+          sleep 15; import -window root shots/start.png
+          xdotool key ctrl+shift+p; sleep 3; import -window root shots/search.png
+          xdotool key Escape; sleep 1; xdotool key ctrl+comma; sleep 3; import -window root shots/settings.png
+          ps aux | grep -i pingpong
+          xprop -root _NET_CLIENT_LIST
+          pkill PingPong; sleep 1
+          E
+          dbus-run-session -- xvfb-run -a -s '-screen 0 1280x800x24' sh go.sh
+          cat app.txt; find ~/.local/share/pingpong
+          ./PingPong.AppImage --appimage-extract > /dev/null; ls -la squashfs-root squashfs-root/usr/bin; cat squashfs-root/*.desktop
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: shots-linux
           path: shots
