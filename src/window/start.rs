@@ -9,7 +9,7 @@ use gpui_kit::*;
 
 use super::{ImportFile, List, Main, OpenFolder, Send};
 use crate::form::CONTROL;
-use crate::space;
+use crate::{space, system};
 
 static BALL: LazyLock<Arc<Image>> = LazyLock::new(|| {
     Arc::new(Image::from_bytes(
@@ -69,7 +69,7 @@ impl Main {
                             div()
                                 .text_base()
                                 .text_color(cx.theme().muted_foreground)
-                                .child("Type an address and press Return. You can save the request later."),
+                                .child(system::pick("Type an address and press Return. You can save the request later.","Type an address and press Enter. You can save the request later.","Type an address and press Enter. You can save the request later.")),
                         ),
                 )
                 .child(

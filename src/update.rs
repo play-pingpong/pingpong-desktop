@@ -16,7 +16,7 @@ use velopack::{Error, UpdateCheck, UpdateManager, VelopackApp, VelopackAsset, Ve
 #[path = "update/macos.rs"]
 mod system;
 
-const NAME: &str = "app.playpingpong.desktop";
+pub const NAME: &str = "app.playpingpong.desktop";
 pub const DOWNLOADS: &str = "https://www.playpingpong.app/downloads";
 pub const CHANGES: &str = "https://www.playpingpong.app/changelog";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

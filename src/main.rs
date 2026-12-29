@@ -1,3 +1,6 @@
+// Without this, Windows opens a black window for text next to the app
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod checks;
 mod curl;
 mod draft;
@@ -61,6 +64,7 @@ gpui_kit::assets::icon_assets!(
         FolderPlus,
         FolderSearch,
         Funnel,
+        Info,
         Layers,
         Lock,
         ListChecks,
@@ -131,6 +135,11 @@ fn main() {
             }),
             // The bar at the top moves the window
             app_owns_titlebar_drag: true,
+            app_id: Some(update::NAME.into()),
+            #[cfg(target_os = "linux")]
+            icon: image::load_from_memory(include_bytes!("../packaging/PingPong.png"))
+                .ok()
+                .map(|icon| icon.into_rgba8().into()),
             ..Default::default()
         };
         gpui_kit::open_window(options, cx, |window, cx| {
@@ -167,9 +176,9 @@ fn add_menus(cx: &mut App) {
     cx.on_action(|_: &Website, cx| cx.open_url("https://www.playpingpong.app"));
     cx.on_action(|_: &Licenses, cx| {
         // Only an app for other people has this file
+        let place = system::pick("../Resources/Licenses.txt", "Licenses.txt", "Licenses.txt");
         let app = std::env::current_exe().ok();
-        let contents = app.as_deref().and_then(|app| app.parent()?.parent());
-        match contents.map(|contents| contents.join("Resources/Licenses.txt")) {
+        match app.and_then(|app| Some(app.parent()?.join(place))) {
             Some(file) if file.exists() => cx.open_with_system(&file),
             _ => cx.open_url(
                 "https://github.com/play-pingpong/pingpong-desktop/blob/trunk/Cargo.lock",

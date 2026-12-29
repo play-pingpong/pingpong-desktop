@@ -5530,7 +5530,9 @@ name = "pingpong-desktop"
 version = "0.2.0"
 dependencies = [
  "chrono",
+ "embed-resource",
  "gpui-kit",
+ "image",
  "objc2-foundation 0.3.2",
  "pingpong-core",
  "serde",

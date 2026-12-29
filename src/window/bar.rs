@@ -19,6 +19,7 @@ use super::{ImportFile, List, Main, NewRequest, OpenFolder, Preferences, SearchA
 use crate::form::CONTROL;
 use crate::project::{Kind, Node, Opened, method_and_url};
 use crate::system::keys;
+use crate::{Changes, Licenses};
 
 pub const HEIGHT: f32 = 52.;
 
@@ -196,6 +197,17 @@ impl Main {
             "Show the history".into(),
             Icons::Clock,
             Box::new(|main, window, cx| main.show_list(List::History, window, cx)),
+        ));
+        // Only a Mac has these in a menu too
+        commands.push(command(
+            "What's new".into(),
+            Icons::Info,
+            Box::new(|_, window, cx| window.dispatch_action(Box::new(Changes), cx)),
+        ));
+        commands.push(command(
+            "Licenses of other software".into(),
+            Icons::Info,
+            Box::new(|_, window, cx| window.dispatch_action(Box::new(Licenses), cx)),
         ));
         let collections = self.nodes.iter().filter(|node| {
             matches!(node.kind, Kind::Folder(_))

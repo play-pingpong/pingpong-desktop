@@ -1,0 +1,25 @@
+1 ICON "PingPong.ico"
+
+1 VERSIONINFO
+FILEVERSION NUMBERS
+PRODUCTVERSION NUMBERS
+FILEOS 0x40004
+FILETYPE 0x1
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904b0"
+    BEGIN
+      VALUE "CompanyName", "PingPong"
+      VALUE "FileDescription", "PingPong"
+      VALUE "FileVersion", VERSION
+      VALUE "OriginalFilename", "PingPong.exe"
+      VALUE "ProductName", "PingPong"
+      VALUE "ProductVersion", VERSION
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END

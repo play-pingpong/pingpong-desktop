@@ -1,11 +1,14 @@
-"""Prints the licenses of everything that is built into the app. They ask for that wherever a copy goes."""
+"""Prints the licenses of everything that is built into the app for a system, such as aarch64-apple-darwin. They ask for that wherever a copy goes."""
 import collections
 import json
 import pathlib
 import subprocess
+import sys
 
+# Windows would write another encoding
+sys.stdout.reconfigure(encoding="utf-8")
 metadata = json.loads(subprocess.check_output(
-    ["cargo", "metadata", "--format-version", "1", "--locked", "--filter-platform", "aarch64-apple-darwin"]))
+    ["cargo", "metadata", "--format-version", "1", "--locked", "--filter-platform", sys.argv[1]]))
 nodes = {node["id"]: node for node in metadata["resolve"]["nodes"]}
 packages = {package["id"]: package for package in metadata["packages"]}
 
@@ -29,6 +32,6 @@ for package in sorted((packages[id] for id in inside), key=lambda package: (pack
     print(f'{name}: {package["license"] or package["license_file"]}, {address}')
     for file in sorted(pathlib.Path(package["manifest_path"]).parent.iterdir()):
         if file.is_file() and file.name.upper().startswith(("LICEN", "COPYING", "NOTICE", "UNLICENSE")):
-            texts[file.read_text(errors="replace").strip()].append(name)
+            texts[file.read_text(encoding="utf-8", errors="replace").strip()].append(name)
 for text, names in texts.items():
     print(f'\n{"=" * 80}\n{", ".join(names)}\n\n{text}')
