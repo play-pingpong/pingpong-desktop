@@ -185,7 +185,7 @@ pub fn write_file(folder: &Path, id: u64, what: &impl Serialize) -> Result<(), S
         fs::create_dir_all(folder)?;
         let mut options = File::options();
         options.write(true).create_new(true);
-        // Only for the person whose Mac this is
+        // Only for the person whose computer this is
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
         options
@@ -261,34 +261,6 @@ pub fn read_files<T: DeserializeOwned>(folder: &Path, id: fn(&T) -> u64) -> Vec<
     let mut list: Vec<T> = files.filter_map(|file| read(file.path())).collect();
     list.sort_by_key(|past| std::cmp::Reverse(id(past)));
     list
-}
-
-/// When the day of this moment began
-#[cfg(target_os = "macos")]
-pub fn day_start(id: u64) -> u64 {
-    use objc2_foundation::{NSCalendar, NSDate};
-    let date = NSDate::dateWithTimeIntervalSince1970(id as f64 / 1e6);
-    let start = NSCalendar::currentCalendar().startOfDayForDate(&date);
-    (start.timeIntervalSince1970() * 1e6) as u64
-}
-
-/// The day and the time, as this Mac writes them
-#[cfg(target_os = "macos")]
-pub fn moment(id: u64) -> (String, String) {
-    use objc2_foundation::{NSDate, NSDateFormatter, NSDateFormatterStyle};
-    let date = NSDate::dateWithTimeIntervalSince1970(id as f64 / 1e6);
-    let write = |day, time| {
-        let format = NSDateFormatter::new();
-        format.setDoesRelativeDateFormatting(true);
-        format.setDateStyle(day);
-        format.setTimeStyle(time);
-        format.stringFromDate(&date).to_string()
-    };
-    let (none, medium) = (
-        NSDateFormatterStyle::NoStyle,
-        NSDateFormatterStyle::MediumStyle,
-    );
-    (write(medium, none), write(none, medium))
 }
 
 #[cfg(test)]

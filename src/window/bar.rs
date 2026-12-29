@@ -18,6 +18,7 @@ use super::run::SETUP;
 use super::{ImportFile, List, Main, NewRequest, OpenFolder, Preferences, SearchAll, method_label};
 use crate::form::CONTROL;
 use crate::project::{Kind, Node, Opened, method_and_url};
+use crate::system::keys;
 
 pub const HEIGHT: f32 = 52.;
 
@@ -59,7 +60,7 @@ impl Main {
             .text_color(quiet)
             .child(IconName::Search)
             .child("Search")
-            .children(Keystroke::parse("cmd-shift-p").ok().map(Kbd::new))
+            .children(Keystroke::parse(keys!("shift-p")).ok().map(Kbd::new))
             .on_click(cx.listener(|this, _, window, cx| this.search(&SearchAll, window, cx)));
         let environment = self
             .opened
@@ -67,8 +68,14 @@ impl Main {
             .map(|opened| self.environment_picker(&opened, cx));
         TitleBar::new()
             .h(px(HEIGHT))
-            // The three buttons of macOS are in front, but not in full screen
-            .pl(px(if window.is_fullscreen() { 12. } else { 88. }))
+            // The three buttons of macOS are in front, but not in full screen. On other systems they are at the end.
+            .pl(px(
+                if cfg!(target_os = "macos") && !window.is_fullscreen() {
+                    88.
+                } else {
+                    12.
+                },
+            ))
             .bg(cx.theme().background)
             .child(left)
             .child(

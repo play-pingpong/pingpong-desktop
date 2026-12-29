@@ -18,6 +18,7 @@ use crate::form::CONTROL;
 use crate::history;
 use crate::project::{Opened, is_draft, is_run, method_and_url, owner_of, short_path};
 use crate::space;
+use crate::system::TRASH;
 use crate::update::{CHANGES, DOWNLOADS, Update, VERSION};
 
 impl Main {
@@ -98,11 +99,11 @@ impl Main {
         let name = super::name_of_node(&self.nodes, &first).unwrap_or_default();
         let (title, text) = match lost.len() {
             1 => (
-                format!("Move “{name}” to the Trash?"),
+                format!("Move “{name}” to the {TRASH}?"),
                 "It isn't in a collection, and you haven't sent it as it is now.",
             ),
             count => (
-                format!("Move {count} requests to the Trash?"),
+                format!("Move {count} requests to the {TRASH}?"),
                 "They aren't in a collection, and you haven't sent them as they are now.",
             ),
         };
@@ -128,7 +129,7 @@ impl Main {
                 .title(title.clone())
                 .w(px(440.))
                 .child(text)
-                .footer(buttons("Move to Trash", save))
+                .footer(buttons(format!("Move to {TRASH}"), save))
                 .on_ok(move |_, window, cx| {
                     close
                         .update(cx, |main, cx| main.close_now(&closed, window, cx))

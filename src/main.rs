@@ -10,6 +10,7 @@ mod project;
 mod rows;
 mod run;
 mod space;
+mod system;
 mod tabs;
 mod transfer;
 mod update;
@@ -25,6 +26,7 @@ use gpui_kit::component::{Theme, ThemeRegistry};
 use gpui_kit::*;
 
 use space::Store;
+use system::keys;
 use window::{
     CancelSend, CloseTab, EditEnvironments, ImportFile, Main, NewProject, NewRequest, OpenFolder,
     Preferences, SaveAnswer, SaveRequest, SearchAll, Send,
@@ -95,16 +97,17 @@ impl AssetSource for Icons {
 
 fn main() {
     update::start();
-    let home = std::env::home_dir().unwrap_or_default();
-    let mut store = Store(home.join("Library/Application Support/PingPong"));
+    let mut store = Store(system::data_folder());
     let (state, problem) = match store.load() {
         Ok(state) => (state, None),
         // Sending works all the same
         Err(problem) => {
             store = Store(std::env::temp_dir().join("PingPong"));
             let state = store.load().expect("one of the two folders can be used");
-            let problem =
-                format!("What you save now is gone after the next restart of your Mac. {problem}");
+            let problem = format!(
+                "What you save now is gone after the next restart of your {}. {problem}",
+                system::COMPUTER
+            );
             (state, Some(problem))
         }
     };
@@ -178,23 +181,23 @@ fn add_menus(cx: &mut App) {
     cx.on_action(|_: &Zoom, cx| in_window(cx, |window| window.zoom_window()));
     cx.on_action(|_: &FullScreen, cx| in_window(cx, |window| window.toggle_fullscreen()));
     cx.bind_keys([
-        KeyBinding::new("cmd-q", Quit, None),
+        KeyBinding::new(keys!("q"), Quit, None),
         KeyBinding::new("cmd-h", Hide, None),
         KeyBinding::new("alt-cmd-h", HideOthers, None),
-        KeyBinding::new("cmd-w", CloseTab, None),
-        KeyBinding::new("cmd-shift-w", CloseWindow, None),
+        KeyBinding::new(keys!("w"), CloseTab, None),
+        KeyBinding::new(keys!("shift-w"), CloseWindow, None),
         KeyBinding::new("cmd-m", Minimize, None),
-        KeyBinding::new("ctrl-cmd-f", FullScreen, None),
-        KeyBinding::new("cmd-n", NewRequest, None),
-        KeyBinding::new("shift-cmd-n", NewProject, None),
-        KeyBinding::new("cmd-o", OpenFolder, None),
-        KeyBinding::new("cmd-s", SaveRequest, None),
-        KeyBinding::new("cmd-e", EditEnvironments, None),
-        KeyBinding::new("cmd-enter", Send, None),
-        KeyBinding::new("cmd-shift-s", SaveAnswer, None),
-        KeyBinding::new("cmd-.", CancelSend, None),
-        KeyBinding::new("cmd-,", Preferences, None),
-        KeyBinding::new("cmd-shift-p", SearchAll, None),
+        KeyBinding::new(system::FULL_SCREEN, FullScreen, None),
+        KeyBinding::new(keys!("n"), NewRequest, None),
+        KeyBinding::new(keys!("shift-n"), NewProject, None),
+        KeyBinding::new(keys!("o"), OpenFolder, None),
+        KeyBinding::new(keys!("s"), SaveRequest, None),
+        KeyBinding::new(keys!("e"), EditEnvironments, None),
+        KeyBinding::new(keys!("enter"), Send, None),
+        KeyBinding::new(keys!("shift-s"), SaveAnswer, None),
+        KeyBinding::new(keys!("."), CancelSend, None),
+        KeyBinding::new(keys!(","), Preferences, None),
+        KeyBinding::new(keys!("shift-p"), SearchAll, None),
     ]);
     cx.set_menus([
         Menu::new("PingPong").items([
