@@ -1,14 +1,15 @@
 #!/bin/sh
-# Builds dist/PingPong.app for this Mac. With SIGN_AS, the name of a certificate, it is signed for other people's Macs.
+# Builds dist/PingPong.app for Macs with an Apple chip, on any Mac. With SIGN_AS, the name of a certificate, it is signed for other people's Macs.
 set -eu
 cd "$(dirname "$0")/.."
-cargo build --release --locked
+target=aarch64-apple-darwin
+cargo build --release --locked --target "$target"
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 app=dist/PingPong.app
 icons=$(mktemp -d)/PingPong.iconset
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$icons"
-cp "${CARGO_TARGET_DIR:-target}/release/PingPong" "$app/Contents/MacOS/"
+cp "${CARGO_TARGET_DIR:-target}/$target/release/PingPong" "$app/Contents/MacOS/"
 sed "s/VERSION/$version/" packaging/Info.plist > "$app/Contents/Info.plist"
 for size in 16 32 128 256 512; do
   sips -s format png -z $size $size packaging/icon.svg --out "$icons/icon_${size}x$size.png" > /dev/null
