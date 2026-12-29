@@ -94,6 +94,7 @@ impl AssetSource for Icons {
 }
 
 fn main() {
+    update::start();
     let home = std::env::home_dir().unwrap_or_default();
     let mut store = Store(home.join("Library/Application Support/PingPong"));
     let (state, problem) = match store.load() {

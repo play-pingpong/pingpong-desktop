@@ -38,7 +38,7 @@ build:
 open: build
     open dist/PingPong.app
 
-# Make dist/PingPong.dmg for other people: signed, and checked by Apple. It publishes nothing.
+# Make dist/PingPong.dmg and dist/update for other people: signed, and checked by Apple. It publishes nothing.
 release: check
     packaging/release.sh
 

@@ -426,15 +426,25 @@ impl Main {
                     }))
             }))
             .children(self.update.as_ref().map(|update| {
+                let (version, changes) = (update.version(), update.changes());
                 let button = Button::new("update").link().xsmall();
-                match update {
-                    Update::Ready { version, .. } => button
-                        .label(format!("Restart to update to {version}"))
-                        .on_click(|_, _, cx| cx.restart()),
-                    Update::ByHand { version } => button
-                        .label(format!("PingPong {version} is there"))
-                        .on_click(|_, _, cx| cx.open_url(DOWNLOADS)),
-                }
+                h_flex()
+                    .gap_3()
+                    .child(
+                        Button::new("update-changes")
+                            .link()
+                            .xsmall()
+                            .label("What's new")
+                            .on_click(move |_, _, cx| cx.open_url(&changes)),
+                    )
+                    .child(match update {
+                        Update::Ready(_) => button
+                            .label(format!("Restart to update to {version}"))
+                            .on_click(cx.listener(|this, _, _, cx| this.restart_to_update(cx))),
+                        Update::ByHand { .. } => button
+                            .label(format!("PingPong {version} is there"))
+                            .on_click(|_, _, cx| cx.open_url(DOWNLOADS)),
+                    })
             }))
             .children(shown)
             .children(answer.map(|answer| answer.charset()))

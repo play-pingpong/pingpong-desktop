@@ -21,6 +21,8 @@ pingpong-core = { git = "https://github.com/play-pingpong/pingpong-cli", rev = "
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 url = "2.5.9"
+# packaging/release.sh takes the tool that makes the packages in this version too
+velopack = { version = "=1.2.161", features = ["public-utils"] }
 zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]

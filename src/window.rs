@@ -344,8 +344,26 @@ impl Main {
     /// The last thing the app does
     fn finish(&mut self) {
         self.save_now();
-        if let Some(Update::Ready { version, folder }) = self.update.take() {
-            update::install(&version, &folder);
+        if let Some(Update::Ready(ready)) = self.update.take()
+            && let Err(problem) = ready.install(false)
+        {
+            eprintln!("The new version couldn't be installed: {problem}");
+        }
+    }
+
+    /// Velopack opens the app again. It can't do that itself, because its files are being replaced.
+    fn restart_to_update(&mut self, cx: &mut Context<Self>) {
+        let Some(Update::Ready(ready)) = self.update.take() else {
+            return;
+        };
+        match ready.install(true) {
+            Ok(()) => cx.quit(),
+            Err(problem) => {
+                eprintln!("The new version couldn't be installed: {problem}");
+                let version = Update::Ready(ready).version().into();
+                self.update = Some(Update::ByHand { version });
+                cx.notify();
+            }
         }
     }
 
