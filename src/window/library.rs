@@ -19,6 +19,7 @@ use crate::form::CONTROL;
 use crate::menu::row;
 use crate::project::{HOME, Kind, Node, Opened, Session, is_draft, join, name_of, short};
 use crate::space::{self, Found, Link, Space, State, Store, Target, look_at};
+use crate::system::{self, TRASH};
 use crate::transfer;
 
 pub type Act = Box<dyn Fn(&mut Main, &mut Window, &mut Context<Main>)>;
@@ -54,7 +55,7 @@ pub fn trash(path: &std::path::Path) -> Result<(), String> {
         };
         return removed.map_err(|error| error.to_string());
     }
-    space::move_to_trash(path)
+    system::move_to_trash(path)
 }
 
 impl Main {
@@ -569,7 +570,7 @@ impl Main {
         cx: &mut Context<Self>,
     ) {
         let (title, done) = (
-            format!("Move “{name}” to the Trash?"),
+            format!("Move “{name}” to the {TRASH}?"),
             std::rc::Rc::new(done),
         );
         let main = cx.entity().downgrade();
@@ -579,7 +580,7 @@ impl Main {
                 .title(title.clone())
                 .w(px(420.))
                 .child(text)
-                .footer(buttons("Move to Trash", None))
+                .footer(buttons(format!("Move to {TRASH}"), None))
                 .on_ok(move |_, window, cx| {
                     main.update(cx, |main, cx| done(main, window, cx)).is_ok()
                 })
@@ -696,7 +697,7 @@ impl Main {
                         }),
                     ))
                     .item(
-                        row("Show in Finder")
+                        row(system::SHOW_FILE)
                             .icon(Icons::FolderSearch)
                             .disabled(!folder.exists())
                             .on_click(move |_, _, cx| cx.reveal_path(&reveal)),
@@ -1059,9 +1060,9 @@ impl Main {
         let found = opened.find(id);
         let is_found = found.is_some();
         let key = id.split('|').next().unwrap_or_default().to_string();
-        let item = |label: &'static str, act: Act| {
+        let item = |label: &str, act: Act| {
             let main = main.clone();
-            PopupMenuItem::new(label).on_click(move |_, window, cx| {
+            PopupMenuItem::new(label.to_string()).on_click(move |_, window, cx| {
                 main.update(cx, |main, cx| act(main, window, cx)).ok();
             })
         };
@@ -1181,7 +1182,7 @@ impl Main {
         }
         if let Some(path) = path.filter(|_| !is_draft(id)) {
             menu = menu.item(
-                PopupMenuItem::new("Show in Finder")
+                PopupMenuItem::new(system::SHOW_FILE)
                     .on_click(move |_, _, cx| cx.reveal_path(&path)),
             );
         }
@@ -1211,7 +1212,7 @@ impl Main {
         } else if is_request || is_folder || can_move {
             let id = id.to_string();
             menu = menu.separator().item(item(
-                "Move to Trash",
+                &format!("Move to {TRASH}"),
                 Box::new(move |main, window, cx| main.delete(id.clone(), window, cx)),
             ));
         }
@@ -1227,11 +1228,13 @@ fn first(nodes: &[Node]) -> Option<SharedString> {
 }
 
 /// `other` is something else that can be done, away from the two usual answers
-pub fn buttons(action: &'static str, other: Option<Button>) -> DialogFooter {
+pub fn buttons(action: impl Into<SharedString>, other: Option<Button>) -> DialogFooter {
     DialogFooter::new()
         .children(other)
         .child(DialogClose::new().trigger(|button| button.h(CONTROL).outline().label("Cancel")))
-        .child(DialogAction::new().child(Button::new("ok").h(CONTROL).primary().label(action)))
+        .child(
+            DialogAction::new().child(Button::new("ok").h(CONTROL).primary().label(action.into())),
+        )
 }
 
 struct SaveForm {

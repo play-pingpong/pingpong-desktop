@@ -18,8 +18,6 @@ jobs:
     runs-on: macos-26-intel
     environment: release
     timeout-minutes: 90
-    permissions:
-      contents: write
     env:
       # In the folder that is gone with this computer
       KEYCHAIN: ${{ github.workspace }}/../release.keychain-db
@@ -42,7 +40,6 @@ jobs:
           [ -z "$missing" ] || { echo "Not set yet:$missing"; exit 1; }
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
           grep -q "^## $version " CHANGELOG.md || { echo "CHANGELOG.md says nothing about $version"; exit 1; }
-          echo "VERSION=$version" >> "$GITHUB_ENV"
       - uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d # v5.7.1
       - run: just check
       # The code of other packages runs while they are built, so no secret is around yet
@@ -82,16 +79,66 @@ jobs:
       - name: Forget the keychain
         if: always()
         run: security delete-keychain "$KEYCHAIN" || true
-      - name: Put it in a draft
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Mac
+          path: |
+            dist/PingPong.dmg
+            dist/update/*
+
+  others:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 90
+    strategy:
+      matrix:
+        include:
+          - { name: Windows, on: windows-latest }
+          # The oldest one, because an app only runs on a Linux that is as new as the one it was built on
+          - { name: Linux, on: ubuntu-22.04 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - if: runner.os == 'Linux'
+        run: packaging/linux.sh
+      - uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d # v5.7.1
+      - run: just check
+      - run: mise exec -- sh packaging/windows-linux.sh
+        shell: bash
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.name }}
+          path: |
+            dist/PingPong*
+            dist/update/*
+
+  draft:
+    name: Draft
+    # Only when all of them are there
+    needs: [mac, others]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: files
+      - name: Put everything in a draft
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
+          VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
           awk -v start="## $VERSION " 'index($0, start) == 1 { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md > notes.md
           if [ "$(gh release view "v$VERSION" --json isDraft --jq .isDraft 2> /dev/null)" = false ]; then
             echo "v$VERSION is published already. Give the next one another version."
             exit 1
           fi
           gh release delete "v$VERSION" --yes 2> /dev/null || true
-          gh release create "v$VERSION" dist/PingPong.dmg dist/update/* --draft --target "$GITHUB_SHA" \
-            --title "PingPong $VERSION for Mac" --notes-file notes.md
+          gh release create "v$VERSION" $(find files -type f) --draft --target "$GITHUB_SHA" \
+            --title "PingPong $VERSION" --notes-file notes.md

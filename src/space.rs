@@ -28,7 +28,7 @@ pub struct State {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Appearance {
-    /// As macOS is
+    /// As the system is
     #[default]
     System,
     Light,
@@ -994,14 +994,6 @@ fn search(folder: &Path) -> (Vec<PathBuf>, bool) {
     }
     found.sort();
     (found, is_empty)
-}
-
-#[cfg(target_os = "macos")]
-pub fn move_to_trash(path: &Path) -> Result<()> {
-    use objc2_foundation::{NSFileManager, NSString, NSURL};
-    let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
-    let moved = NSFileManager::defaultManager().trashItemAtURL_resultingItemURL_error(&url, None);
-    moved.map_err(|error| error.localizedDescription().to_string())
 }
 
 #[cfg(test)]

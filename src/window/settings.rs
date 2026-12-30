@@ -13,6 +13,7 @@ use super::run::plural;
 use super::{Main, Preferences};
 use crate::form::CONTROL;
 use crate::space::{Appearance, Settings};
+use crate::system::COMPUTER;
 
 const SIZES: [usize; 7] = [11, 12, 13, 14, 15, 16, 18];
 
@@ -140,7 +141,7 @@ impl Main {
                     .child(heading("History"))
                     .child(row(
                         "Save requests to the history",
-                        Some("Responses can hold tokens. They stay on this Mac, outside of your projects.".into()),
+                        Some(format!("Responses can hold tokens. They stay on this {COMPUTER}, outside of your projects.")),
                         saves,
                         cx,
                     ))

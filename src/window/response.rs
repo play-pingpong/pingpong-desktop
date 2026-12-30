@@ -23,6 +23,7 @@ use crate::form::{CONTROL, editor};
 use crate::json::{self, Step};
 use crate::menu::row;
 use crate::project::{Answer, MOST_SHOWN, method_and_url, size};
+use crate::system::keys;
 use crate::tabs::tab_row;
 
 const BODY: usize = 0;
@@ -558,7 +559,7 @@ impl Main {
                         .checked(wraps)
                         .disabled(!has_text),
                 )
-                .item(item("Save to a file", Icons::Download, save).keys("cmd-shift-s"))
+                .item(item("Save to a file", Icons::Download, save).keys(keys!("shift-s")))
             })
     }
 

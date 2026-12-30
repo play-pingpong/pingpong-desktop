@@ -18,7 +18,7 @@ done
 iconutil -c icns "$icons" -o "$app/Contents/Resources/PingPong.icns"
 if [ -n "${SIGN_AS:-}" ]; then
   # Apple only accepts apps with the hardened runtime and the time of its own server
-  /usr/bin/python3 packaging/licenses.py > "$app/Contents/Resources/Licenses.txt"
+  /usr/bin/python3 packaging/licenses.py "$target" > "$app/Contents/Resources/Licenses.txt"
   codesign --force --options runtime --timestamp --sign "$SIGN_AS" "$app"
 else
   codesign --force --sign - "$app"

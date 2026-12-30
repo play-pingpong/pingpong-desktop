@@ -1289,6 +1289,7 @@ mod tests {
 
     use super::*;
     use crate::project::tests::{COLLECTION, TestFolder, serve};
+    use crate::system::keys;
 
     fn wait(cx: &mut TestAppContext) {
         cx.run_until_parked();
@@ -1374,7 +1375,7 @@ mod tests {
         };
 
         // Without an environment nothing can be sent, and the reason is shown
-        press(&["cmd-enter"], cx);
+        press(&[keys!("enter")], cx);
         main.read_with(cx, |main, cx| {
             assert_eq!(main.selected, Some(id("a.yml")));
             assert!(
@@ -1398,7 +1399,7 @@ mod tests {
         main.update(cx, |main, _| {
             main.space_mut().environment = Some("dev".into())
         });
-        press(&["cmd-enter"], cx);
+        press(&[keys!("enter")], cx);
         main.read_with(cx, |main, cx| {
             assert_eq!(
                 (&*main.body.read(cx).value(), main.tab),
@@ -1408,7 +1409,7 @@ mod tests {
 
         // A failed check is what matters then
         press(&["down", "down"], cx);
-        press(&["cmd-enter"], cx);
+        press(&[keys!("enter")], cx);
         main.read_with(cx, |main, cx| {
             assert_eq!(main.selected, Some(id("sub/b.yml")));
             assert_eq!(
@@ -1419,7 +1420,7 @@ mod tests {
 
         // What is sent is what is in the file now, and the answer of another request stays its own
         folder.write("sub/b.yml", &request("B", "changed"));
-        press(&["cmd-enter"], cx);
+        press(&[keys!("enter")], cx);
         assert!(
             asked
                 .lock()
@@ -1569,7 +1570,7 @@ mod tests {
     fn sends_and_switches_only_after_saving(cx: &mut TestAppContext) {
         let mut test = Editing::new(cx);
         test.edit(|draft| draft.method = "DELETE".into());
-        test.press("cmd-enter");
+        test.press(keys!("enter"));
         assert!(test.asked.lock().unwrap()[0].starts_with("DELETE /a "));
         // Right after typing, the next request is chosen
         test.edit(|draft| draft.method = "PUT".into());
@@ -1613,7 +1614,7 @@ mod tests {
             test.pause();
             // Nothing is written or sent before somebody decided
             assert_eq!(test.file("a.yml"), others);
-            test.press("cmd-enter");
+            test.press(keys!("enter"));
             assert!(test.asked.lock().unwrap().is_empty());
             let id = id("a.yml");
             test.main.read_with(test.cx, |main, cx| {
@@ -1720,7 +1721,7 @@ mod tests {
         });
 
         // The dialog suggests everything, so Return is enough
-        test.press("cmd-s");
+        test.press(keys!("s"));
         test.write("Users");
         test.press("enter");
         assert_eq!(test.names(), ["My collection"]);
@@ -1738,7 +1739,7 @@ mod tests {
             assert_eq!(main.selected.as_deref(), Some(saved));
             assert!(!main.is_first);
         });
-        test.press("cmd-n");
+        test.press(keys!("n"));
         assert_eq!(test.names(), ["New request", "My collection"]);
 
         // Something to type in is there again after the last one is gone
@@ -1770,7 +1771,7 @@ mod tests {
         assert_eq!(test.names(), ["New request"]);
         assert!(!folder.0.join("shop/pingpong").exists());
 
-        test.press("cmd-s");
+        test.press(keys!("s"));
         test.write("Health");
         test.confirm();
         let saved = folder.0.join("shop/pingpong/collections/my-collection");
@@ -1783,8 +1784,8 @@ mod tests {
             assert_eq!(main.selected, Some(id("a.yml")));
         });
         // It is nothing but a collection, so the dialog doesn't offer another one
-        test.press("cmd-n");
-        test.press("cmd-s");
+        test.press(keys!("n"));
+        test.press(keys!("s"));
         test.write("B");
         test.confirm();
         assert!(folder.0.join("api/b.yml").is_file());
@@ -1824,7 +1825,7 @@ mod tests {
         let mut test = Newcomer::new(app(), cx);
         test.write("http://localhost/one");
         // Switching doesn't lose what was typed a moment ago
-        test.press("shift-cmd-n");
+        test.press(keys!("shift-n"));
         test.write("Work");
         test.confirm();
         assert_eq!(test.names(), ["New request"]);
@@ -1890,7 +1891,7 @@ mod tests {
             text.contains("secret: true") && !text.contains("s3cret"),
             "{text}"
         );
-        test.press("cmd-enter");
+        test.press(keys!("enter"));
         assert!(asked.lock().unwrap()[0].starts_with("GET /s3cret "));
 
         // A new environment at the same place doesn't get the values of the one that is gone
@@ -1902,7 +1903,7 @@ mod tests {
         assert!(!file.exists());
         fs::write(&file, text).unwrap();
         test.act(|window, cx| main.update(cx, |main, cx| main.read_again(window, cx)));
-        test.press("cmd-enter");
+        test.press(keys!("enter"));
         test.main.read_with(test.cx, |main, _| {
             let problem = main.answer().unwrap().result.error.clone().unwrap();
             assert!(problem.contains("no value"), "{problem}");
@@ -1926,19 +1927,19 @@ mod tests {
         test.accept(folder.0.clone());
         // By its address, which the list doesn't show
         for (text, found) in [("orders", "sub/b.yml"), ("GET", "a.yml")] {
-            test.press("cmd-shift-p");
+            test.press(keys!("shift-p"));
             test.write(text);
             test.confirm();
             test.main.read_with(test.cx, |main, _| {
                 assert_eq!(main.selected, Some(id(found)), "{text}");
             });
         }
-        test.press("cmd-shift-p");
+        test.press(keys!("shift-p"));
         test.write("default project");
         test.confirm();
         assert_eq!(test.project(), "Default project");
         // A command can ask something itself
-        test.press("cmd-shift-p");
+        test.press(keys!("shift-p"));
         test.write("new project");
         test.confirm();
         test.write("Work");
@@ -1975,7 +1976,7 @@ mod tests {
         test.main.read_with(test.cx, |main, cx| {
             assert_eq!(&*main.body.read(cx).value(), "{\n  \"a\": 1\n}");
         });
-        test.press("cmd-enter");
+        test.press(keys!("enter"));
         assert!(asked.lock().unwrap()[2].starts_with("GET /one "));
         test.main.read_with(test.cx, |main, _| {
             assert!(main.past.is_none() && main.list == List::History);
@@ -1990,7 +1991,7 @@ mod tests {
                 main.set(|settings| settings.saves_history = false, window, cx)
             })
         });
-        test.press("cmd-enter");
+        test.press(keys!("enter"));
         assert_eq!(asked.lock().unwrap().len(), 4);
         let test = Newcomer::new(test.app, cx);
         assert!(past(&test).is_empty());
@@ -2057,14 +2058,14 @@ mod tests {
             })
         });
         test.act(|window, cx| main.update(cx, |main, cx| main.select(id("c.yml"), window, cx)));
-        test.press("cmd-n");
+        test.press(keys!("n"));
         assert_eq!(tabs(&test), ["b.yml", "c.yml", "request.yml"]);
 
         // They are there after the next start, and the one beside follows a closed one
         let mut test = Newcomer::new(test.app, cx);
         let main = test.main.clone();
         test.act(|window, cx| main.update(cx, |main, cx| main.select(id("b.yml"), window, cx)));
-        test.press("cmd-w");
+        test.press(keys!("w"));
         assert_eq!(tabs(&test), ["c.yml", "request.yml"]);
         test.main.read_with(test.cx, |main, _| {
             assert_eq!(main.selected, Some(id("c.yml")))
@@ -2109,7 +2110,7 @@ mod tests {
                 cx.emit(FormEvent::Changed);
             })
         });
-        test.press("cmd-enter");
+        test.press(keys!("enter"));
         let head = asked.lock().unwrap()[1].to_lowercase();
         assert!(head.contains("authorization: bearer abc"), "{head}");
         test.main.read_with(test.cx, |main, _| {
@@ -2146,10 +2147,10 @@ mod tests {
             })
         });
         // There is nothing to send here
-        test.press("cmd-enter");
+        test.press(keys!("enter"));
         test.act(|window, cx| main.update(cx, |main, cx| main.select(id("a.yml"), window, cx)));
         assert!(asked.lock().unwrap().is_empty());
-        test.press("cmd-enter");
+        test.press(keys!("enter"));
         assert!(
             asked.lock().unwrap()[0]
                 .to_lowercase()
@@ -2157,11 +2158,11 @@ mod tests {
         );
 
         // A command that is pasted into the address becomes the request
-        test.press("cmd-n");
+        test.press(keys!("n"));
         test.write(&format!(
             "curl {address}/new -X PUT -H 'x-b: 2' --json '{{}}'"
         ));
-        test.press("cmd-enter");
+        test.press(keys!("enter"));
         let head = asked.lock().unwrap()[1].to_lowercase();
         assert!(
             head.starts_with("put /new ") && head.contains("x-b: 2"),
@@ -2260,7 +2261,7 @@ mod tests {
         // What was typed a moment ago is saved first
         test.edit(|draft| draft.method = "PUT".into());
         test.act(|main, window, cx| main.open_run(&collection, run::SETUP, window, cx));
-        test.press("cmd-enter");
+        test.press(keys!("enter"));
         finish(&mut test);
         assert!(test.asked.lock().unwrap()[0].starts_with("PUT /a"));
         assert_eq!(outcomes(&test), [Passed, Failed]);
@@ -2355,7 +2356,7 @@ mod tests {
     #[gpui_kit::test]
     fn opens_a_project_from_a_zip(cx: &mut TestAppContext) {
         let mut test = Newcomer::new(app(), cx);
-        test.act(|window, cx| window.press("cmd-e", cx));
+        test.act(|window, cx| window.press(keys!("e"), cx));
         test.act(|window, cx| assert!(window.has_active_dialog(cx)));
         test.act(|window, cx| window.close_dialog(cx));
         let folder = TestFolder::new(&[
@@ -2404,7 +2405,7 @@ mod tests {
         test.main
             .read_with(test.cx, |main, _| assert!(main.sending.is_empty()));
 
-        test.press("cmd-enter");
+        test.press(keys!("enter"));
         let answer = r#"{"users":[{"id":7}]}"#;
         test.act(|main, window, cx| {
             let answer_ = main.answers.get_mut(&a).unwrap();
@@ -2443,7 +2444,7 @@ mod tests {
                 .read_with(test.cx, |main, _| main.picked.is_none())
         );
         let count = test.asked.lock().unwrap().len();
-        test.press("cmd-enter");
+        test.press(keys!("enter"));
         assert_eq!(test.asked.lock().unwrap().len(), count + 1);
         // The next request has the value already
         test.act(|main, _, _| {
@@ -2461,7 +2462,7 @@ mod tests {
             .read_with(test.cx, |main, _| assert!(main.list == List::History));
         test.write(&format!("{address}/users"));
         for _ in 0..3 {
-            test.press("cmd-enter");
+            test.press(keys!("enter"));
         }
         let lines = |test: &Newcomer| {
             test.main.read_with(test.cx, |main, _| {
@@ -2520,7 +2521,7 @@ mod tests {
 
         // From the history into a collection, with the same keys as from a tab
         test.act(|window, cx| window.click(("past", last), cx));
-        test.press("cmd-s");
+        test.press(keys!("s"));
         test.write("Users");
         test.confirm();
         let saved = "home|collections/my-collection:users.yml";

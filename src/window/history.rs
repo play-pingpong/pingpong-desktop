@@ -19,10 +19,11 @@ use super::library::{Job, Source, buttons};
 use super::run::plural;
 use super::{EDGE, List, Main, Results, SaveRequest, method_label};
 use crate::form::{CONTROL, editor};
-use crate::history::{self, Brief, Past, moment};
+use crate::history::{self, Brief, Past};
 use crate::project::{Answer, Opened, is_draft, short_path};
 use crate::run::{self, PastRun};
 use crate::space;
+use crate::system::{self, moment};
 
 /// Between the lines, so that two marked ones stay apart
 const GAP: f32 = 4.;
@@ -149,7 +150,7 @@ impl Main {
             is_fine && (words.is_empty() || is_found())
         };
         let is_grouped = self.state.settings.groups_history;
-        let groups = history::groups(&self.history, is_shown, is_grouped, history::day_start);
+        let groups = history::groups(&self.history, is_shown, is_grouped, system::day_start);
         let (mut lines, mut last) = (Vec::new(), None);
         for group in groups {
             if last != Some(group.day) {

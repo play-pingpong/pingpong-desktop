@@ -22,6 +22,8 @@ use crate::form::CONTROL;
 use crate::menu::{dot, row};
 use crate::project::{HOME, Opened, is_draft};
 use crate::space::{Environment, name_of_environment};
+use crate::system::keys;
+use crate::system::{COMPUTER, TRASH, VAULT};
 use crate::vault::{self, Secrets};
 
 const NONE: &str = "No environment";
@@ -64,7 +66,9 @@ impl Main {
                     }))
                 });
                 let main = main.clone();
-                let edit = row("Edit environments").icon(Icons::Layers).keys("cmd-e");
+                let edit = row("Edit environments")
+                    .icon(Icons::Layers)
+                    .keys(keys!("e"));
                 menu.separator().item(edit.on_click(move |_, window, cx| {
                     main.update(cx, |main, cx| {
                         main.edit_environments(&EditEnvironments, window, cx)
@@ -338,7 +342,7 @@ impl Main {
                 Button::new("trash")
                     .h(CONTROL)
                     .ghost()
-                    .label("Move to Trash…")
+                    .label(format!("Move to {TRASH}…"))
                     .on_click(move |_, window, cx| {
                         let environment = form.read(cx).old.clone();
                         let name = name_of_environment(&path).to_string();
@@ -652,7 +656,7 @@ impl Render for EnvironmentForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mono = cx.theme().mono_font_family.clone();
         let quiet = cx.theme().muted_foreground;
-        let label = |text: &'static str| div().text_sm().text_color(quiet).child(text);
+        let label = |text: SharedString| div().text_sm().text_color(quiet).child(text);
         let mut open = Vec::new();
         let rows = self.rows.iter().enumerate().map(|(index, row)| {
             let name = row.name.read(cx).value();
@@ -741,10 +745,10 @@ impl Render for EnvironmentForm {
         v_flex()
             .gap_2()
             .children(self.problem.clone().map(|problem| message(problem, cx)))
-            .child(label("Name"))
+            .child(label("Name".into()))
             .child(Input::new(&self.name).min_h(CONTROL).aria_label("Name of the environment").disabled(self.is_saving))
             .child(div().h_1())
-            .child(label("Variables"))
+            .child(label("Variables".into()))
             .child(
                 v_flex()
                     .id("variables")
@@ -768,10 +772,10 @@ impl Render for EnvironmentForm {
                 ),
             )
             .children((!open.is_empty()).then(|| {
-                let text = format!("Everyone with the project can read the value of {}. The lock keeps it on this Mac.", open.join(", "));
+                let text = format!("Everyone with the project can read the value of {}. The lock keeps it on this {COMPUTER}.", open.join(", "));
                 message(text, cx)
             }))
-            .child(label("Write {{name}} in a request to use a variable. Secret values stay in the keychain of this Mac, and the project has only their names."))
+            .child(label(format!("Write {{{{name}}}} in a request to use a variable. Secret values stay in the {VAULT} of this {COMPUTER}, and the project has only their names.").into()))
     }
 }
 
