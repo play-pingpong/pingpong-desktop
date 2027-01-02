@@ -1,0 +1,25 @@
+DEVELOPMENT.md
+  s_3062bdbb02f4d9::t_169c560d875c4d 35-36
+packaging/disk/background.svg
+  s_3062bdbb02f4d9::t_1878b4e45fb310 1-19
+packaging/disk/draw.sh
+  s_3062bdbb02f4d9::t_b3e7a882d9a7f7 1-60
+packaging/release.sh
+  s_3062bdbb02f4d9::t_114c5d6793d128 36-39
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "7ae8fcf4b34ebaaa52897fc1cabd9fbd3c3db1aa",
+  "prompts": {},
+  "sessions": {
+    "s_3062bdbb02f4d9": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7b2078d1-a709-4467-928d-cba31b7b092e",
+        "model": "unknown"
+      },
+      "human_author": "Devendra Pratap <dps.manit@gmail.com>"
+    }
+  }
+}
