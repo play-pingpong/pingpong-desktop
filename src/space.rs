@@ -80,6 +80,15 @@ pub struct Space {
     pub shows_history: Option<bool>,
     /// How each collection runs, by its id
     pub setups: BTreeMap<String, Setup>,
+    /// By the id of the request. The next start asks about them again.
+    pub stuck: BTreeMap<String, Stuck>,
+}
+
+/// Changes that could not be saved. The person decides what happens with them.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Stuck {
+    pub draft: Draft,
+    pub problem: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -572,22 +581,27 @@ pub fn rename_project(opened: &Opened, name: &str) -> Result<()> {
 }
 
 /// Moves a collection into another project, with the environments that its requests can use
-pub fn move_collection(opened: &Opened, id: &str, other: &Space) -> Result<()> {
+pub fn move_collection(opened: &Opened, id: &str, other: &Space) -> Result<Vec<Copied>> {
     let (root, collection, _) = opened.find(id).ok_or("It is not there any more")?;
     if root.key != HOME || collection.path.is_empty() {
         return Err("Only a collection of the project can be moved".into());
     }
     let there = other.home();
     check_can_grow(&there)?;
+    let mut copies = Vec::new();
     let environments = root.files.iter();
     for (path, text) in environments.filter(|(path, _)| path.starts_with("environments/")) {
-        let copy = there.folder.join(path);
+        let mut to = there.folder.join(path);
         // Another one with this name can have other values, so both stay
-        if fs::read_to_string(&copy).ok().as_ref() != Some(text) {
-            let (around, name) = (copy.parent().unwrap_or(&copy), copy.file_stem());
+        let is_new = fs::read_to_string(&to).ok().as_ref() != Some(text);
+        if is_new {
+            let (around, name) = (to.parent().unwrap_or(&to), to.file_stem());
             let name = name.unwrap_or_default().to_string_lossy();
-            create(&free(around, &name, ".yml"), text)?;
+            to = free(around, &name, ".yml");
+            create(&to, text)?;
         }
+        let from = root.folder.join(path);
+        copies.push(Copied { from, to, is_new });
     }
     let from = root.folder.join(&collection.path);
     let folder = free(&there.folder.join("collections"), &name_of(&from), "");
@@ -602,7 +616,25 @@ pub fn move_collection(opened: &Opened, id: &str, other: &Space) -> Result<()> {
         fs::rename(&folder, &from).ok();
         return Err(problem);
     }
-    unlist(root, &collection.path)
+    unlist(root, &collection.path)?;
+    let own = collection.project.environments.keys();
+    copies.extend(own.map(|name| {
+        let path = format!("environments/{name}.yml");
+        Copied {
+            from: from.join(&path),
+            to: folder.join(path),
+            is_new: true,
+        }
+    }));
+    Ok(copies)
+}
+
+/// An environment that is at another place now, or there too. Its secret values have to follow.
+pub struct Copied {
+    pub from: PathBuf,
+    pub to: PathBuf,
+    /// The same one wasn't there before
+    pub is_new: bool,
 }
 
 /// What can be changed in a suite

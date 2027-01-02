@@ -31,7 +31,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use pingpong_core::{Outcome, Tokens};
+use pingpong_core::Outcome;
 
 use crate::draft::Draft;
 use crate::form::{CONTROL, Form, FormEvent, editor};
@@ -40,7 +40,7 @@ use crate::project::{
     Answer, HOME, Kind, Node, Opened, Session, is_draft, is_run, method_and_url, owner_of,
 };
 use crate::run::PastRun;
-use crate::space::{self, State, Store};
+use crate::space::{self, State, Store, Stuck};
 use crate::tabs::tab_row;
 use crate::update::{self, Update};
 use library::Job;
@@ -86,10 +86,13 @@ pub const EDGE: f32 = 12.;
 /// How long after the last key the file is saved
 const PAUSE: Duration = Duration::from_millis(400);
 
-/// Changes that could not be saved. The person decides what happens with them.
-struct Stuck {
-    draft: Draft,
-    problem: String,
+/// Why changes aren't in their file
+fn problem_of(saved: Result<bool, String>) -> Option<String> {
+    match saved {
+        Ok(true) => None,
+        Ok(false) => Some("was changed by another program while you edited it".into()),
+        Err(problem) => Some(format!("could not be saved: {problem}")),
+    }
 }
 
 pub struct Main {
@@ -449,12 +452,7 @@ impl Main {
                 };
                 this.is_working = false;
                 this.version += 1;
-                let problem = match saved {
-                    Ok(true) => None,
-                    Ok(false) => Some("was changed by another program while you edited it".into()),
-                    Err(problem) => Some(format!("could not be saved: {problem}")),
-                };
-                if let Some(problem) = problem {
+                if let Some(problem) = problem_of(saved) {
                     // Somebody can have typed on in the meantime
                     let draft = this.unsaved.remove(&id).unwrap_or(draft);
                     this.stuck.insert(id, Stuck { draft, problem });
@@ -480,12 +478,13 @@ impl Main {
 
     fn discard(&mut self, id: &SharedString, window: &mut Window, cx: &mut Context<Self>) {
         self.stuck.remove(id);
+        self.remember();
         self.show_file(window, cx);
         self.read_again(window, cx);
     }
 
     /// Saves everything at once, for when the project closes. The files are read again first, so what another
-    /// program wrote elsewhere in them stays.
+    /// program wrote elsewhere in them stays. What can't be saved is asked about the next time.
     fn save_now(&mut self) {
         let mut edits = std::mem::take(&mut self.unsaved);
         if let Some((id, draft)) = self.saving.take() {
@@ -498,9 +497,12 @@ impl Main {
                 space::save_suite(&opened, &collection, Some(&path), &form).ok();
             }
             for (id, draft) in edits {
-                opened.save(&id, &draft).ok();
+                if let Some(problem) = problem_of(opened.save(&id, &draft)) {
+                    self.stuck.insert(id, Stuck { draft, problem });
+                }
             }
         }
+        self.remember();
     }
 
     /// Another project can be open by the time something is finished
@@ -769,14 +771,7 @@ impl Main {
                     }
                 });
                 let answer = match secrets {
-                    Ok(secrets) => opened.send(
-                        &id,
-                        environment,
-                        &secrets,
-                        &session,
-                        &Tokens::default(),
-                        &stop,
-                    ),
+                    Ok(secrets) => opened.send(&id, environment, &secrets, &session, &stop),
                     Err(problem) => Answer::without(&id, problem),
                 };
                 // Sending is what matters, so a full disk only means that it isn't in the history
@@ -1289,6 +1284,7 @@ mod tests {
 
     use super::*;
     use crate::project::tests::{COLLECTION, TestFolder, serve};
+    use crate::vault::{self, Secrets};
 
     fn wait(cx: &mut TestAppContext) {
         cx.run_until_parked();
@@ -1640,6 +1636,44 @@ mod tests {
                 && main.unsaved.is_empty()));
         }
     }
+
+    #[gpui_kit::test]
+    fn asks_about_changes_again_after_quitting(cx: &mut TestAppContext) {
+        let mut test = Editing::new(cx);
+        let others = test.original().replace("# mine", "# theirs");
+        test.edit(|draft| draft.method = "PUT".into());
+        test.folder.write("a.yml", &others);
+        test.pause();
+        // Quitting does it twice: for the app, and for its window
+        for _ in 0..2 {
+            test.act(|main, _, _| main.finish());
+        }
+        assert_eq!(test.file("a.yml"), others);
+
+        // And this is another change that could not be saved any more
+        let (app, folder) = (test._app, test.folder);
+        let (window, main) = open_window(&app, None, test.cx);
+        main.read_with(test.cx, |main, cx| {
+            assert_eq!(main.form.read(cx).draft.method, "PUT");
+        });
+        let act = |act: fn(&mut Main, &mut Window, &mut Context<Main>), cx: &mut TestAppContext| {
+            cx.update_window(window.into(), |_, window, cx| {
+                main.update(cx, |main, cx| act(main, window, cx))
+            })
+            .unwrap();
+            wait(cx);
+        };
+        act(
+            |main, window, cx| main.save_anyway(id("a.yml"), window, cx),
+            test.cx,
+        );
+        let mine = fs::read_to_string(folder.0.join("a.yml")).unwrap();
+        assert_eq!(mine, others.replace("GET", "PUT"));
+        act(|main, _, _| main.finish(), test.cx);
+        let (_, main) = open_window(&app, None, test.cx);
+        assert!(main.read_with(test.cx, |main, _| main.stuck.is_empty()));
+    }
+
     /// Somebody who opens the app for the first time
     struct Newcomer<'a> {
         app: TestFolder,
@@ -1908,6 +1942,105 @@ mod tests {
             assert!(problem.contains("no value"), "{problem}");
         });
         assert_eq!(asked.lock().unwrap().len(), 1);
+    }
+
+    #[gpui_kit::test]
+    fn secret_values_go_where_their_environment_goes(cx: &mut TestAppContext) {
+        let mut test = Newcomer::new(app(), cx);
+        let main = test.main.clone();
+        let folder = |test: &Newcomer| {
+            let folder = |main: &Main, _: &App| main.space().folder.clone();
+            test.main.read_with(test.cx, folder)
+        };
+        let home = folder(&test);
+        let secret = |value: &str| Secrets::from([("token".to_string(), value.to_string())]);
+        let write = |path: PathBuf, value: &str, test: &mut Newcomer| {
+            let secrets = secret(value);
+            test.act(|_, cx| vault::write(&path, &secrets, cx).detach());
+        };
+        let read = |path: PathBuf, test: &mut Newcomer| {
+            let (tell, told) = std::sync::mpsc::channel();
+            test.cx.update(|cx| {
+                let found = vault::read(&path, cx);
+                cx.spawn(async move |_| tell.send(found.await).ok())
+                    .detach()
+            });
+            wait(test.cx);
+            told.try_recv().unwrap().unwrap()
+        };
+        let environment = "variables:\n  - name: token\n    secret: true\n";
+        for (path, text) in [
+            (
+                "workspace.yml",
+                "opencollection: \"1.0.0\"\ninfo:\n  name: Home\n  type: workspace\ncollections:\n  - name: Shop\n    path: collections/shop\n",
+            ),
+            ("collections/shop/opencollection.yml", COLLECTION.1),
+            ("collections/shop/environments/own.yml", environment),
+            ("environments/dev.yml", environment),
+            ("environments/live.yml", environment),
+        ] {
+            let path = home.join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        }
+        for name in [
+            "collections/shop/environments/own.yml",
+            "environments/dev.yml",
+            "environments/live.yml",
+        ] {
+            write(home.join(name), name, &mut test);
+        }
+
+        test.press("shift-cmd-n");
+        test.write("Work");
+        test.confirm();
+        let work = folder(&test);
+        // One that is gone left a value, and the other is there with its own
+        write(work.join("environments/dev.yml"), "stale", &mut test);
+        fs::create_dir_all(work.join("environments")).unwrap();
+        fs::write(work.join("environments/live.yml"), environment).unwrap();
+        write(work.join("environments/live.yml"), "theirs", &mut test);
+
+        let shop = "home|collections/shop:";
+        test.act(|window, cx| main.update(cx, |main, cx| main.switch_to(0, window, cx)));
+        test.act(|window, cx| {
+            main.update(cx, |main, cx| {
+                main.move_collection(shop.into(), 1, window, cx)
+            })
+        });
+        let own = "collections/shop/environments/own.yml";
+        assert_eq!(
+            main.read_with(test.cx, |main, _| main.problem.clone()),
+            None
+        );
+        assert!(work.join(own).is_file() && !home.join(own).exists());
+        for (folder, name, value) in [
+            (&work, own, Some(own)),
+            (&work, "environments/dev.yml", Some("environments/dev.yml")),
+            (&work, "environments/live.yml", Some("theirs")),
+            (&home, own, None),
+            (&home, "environments/dev.yml", Some("environments/dev.yml")),
+        ] {
+            let expected = value.map(secret).unwrap_or_default();
+            assert_eq!(read(folder.join(name), &mut test), expected, "{name}");
+        }
+
+        // Nothing is gone before somebody said yes, and then only what belongs to the collection
+        test.act(|window, cx| main.update(cx, |main, cx| main.switch_to(1, window, cx)));
+        test.act(|window, cx| {
+            main.update(cx, |main, cx| {
+                main.ask_delete(shop.into(), "Shop", window, cx)
+            })
+        });
+        assert!(work.join(own).is_file());
+        assert_eq!(read(work.join(own), &mut test), secret(own));
+        test.act(|window, cx| window.click("ok", cx));
+        assert!(!work.join(own).exists());
+        assert_eq!(read(work.join(own), &mut test), Secrets::new());
+        assert_eq!(
+            read(work.join("environments/live.yml"), &mut test),
+            secret("theirs")
+        );
     }
 
     #[gpui_kit::test]

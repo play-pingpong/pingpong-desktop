@@ -268,7 +268,7 @@ impl Main {
     }
 
     /// A new environment at the same place must not get the values of one that is gone
-    pub(super) fn forget(files: Vec<PathBuf>, cx: &mut Context<Self>) {
+    pub(super) fn forget(files: Vec<PathBuf>, cx: &App) {
         for file in files {
             vault::write(&file, &Secrets::new(), cx).detach();
         }

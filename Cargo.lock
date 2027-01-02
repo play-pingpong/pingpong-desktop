@@ -5472,7 +5472,7 @@ checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 [[package]]
 name = "pingpong-core"
 version = "1.1.0"
-source = "git+https://github.com/play-pingpong/pingpong-cli?rev=9532d0795c2bb9e5787551617a951c3b5d727456#9532d0795c2bb9e5787551617a951c3b5d727456"
+source = "git+https://github.com/play-pingpong/pingpong-cli?rev=d7f15812db41cac97971c3eef44d224b39af750a#d7f15812db41cac97971c3eef44d224b39af750a"
 dependencies = [
  "base64 0.23.1",
  "cookie",

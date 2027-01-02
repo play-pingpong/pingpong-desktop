@@ -43,6 +43,26 @@ pub fn write(file: &Path, secrets: &Secrets, cx: &App) -> Task<Result<(), String
     })
 }
 
+/// Gives the values to the same environment at another place, and keeps the old ones only while its file is still there.
+/// Values that it has there already stay, unless they are left from one that is gone.
+pub fn copy(from: &Path, to: &Path, is_new: bool, cx: &App) -> Task<Result<(), String>> {
+    let values = read(from, cx);
+    let there = match is_new {
+        true => Task::ready(Ok(Secrets::new())),
+        false => read(to, cx),
+    };
+    let (from, to) = (from.to_path_buf(), to.to_path_buf());
+    cx.spawn(async move |cx| {
+        let mut values = values.await?;
+        values.extend(there.await?);
+        cx.update(|cx| write(&to, &values, cx)).await?;
+        if from.exists() {
+            return Ok(());
+        }
+        cx.update(|cx| write(&from, &Secrets::new(), cx)).await
+    })
+}
+
 #[cfg(not(test))]
 mod keychain {
     use super::*;

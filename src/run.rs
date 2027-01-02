@@ -5,13 +5,12 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
-use pingpong_core::{CheckResult, Tokens, request_paths};
+use pingpong_core::{CheckResult, Row, request_paths};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::checks::{self, STATUS, TIME};
 use crate::project::{Answer, Opened, Session};
-use crate::rows::Row;
 use crate::vault::Secrets;
 
 /// Results stay in memory, so there has to be an end
@@ -222,7 +221,6 @@ impl Plan {
             };
             let next = AtomicUsize::new(0);
             let work = || {
-                let tokens = Tokens::default();
                 for count in 0.. {
                     let is_last = next.load(Ordering::Relaxed) >= own.len();
                     control.wait(if count == 0 || is_last { 0 } else { self.delay });
@@ -240,7 +238,6 @@ impl Plan {
                         environment,
                         secrets,
                         &session,
-                        &tokens,
                         &control.is_stopped,
                     );
                     let item = self.judge(target, &mut answer, &savers);

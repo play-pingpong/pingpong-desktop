@@ -7,7 +7,6 @@ mod import;
 mod json;
 mod menu;
 mod project;
-mod rows;
 mod run;
 mod space;
 mod tabs;
