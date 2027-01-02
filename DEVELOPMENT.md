@@ -32,6 +32,8 @@ That is all. When the draft is published, the workflow **Published** has the web
 
 From 0.2.0 on, the app updates itself with [Velopack](https://docs.velopack.io). A release has two files for that: `releases.osx.json` says which version is the newest, and the `.nupkg` file is that version. The app asks for them under `https://www.playpingpong.app/updates/`, which leads to the latest release, so keep both in it with their names. `src/update.rs` adds two things to Velopack: it only takes an app that has our signature, and it sends nothing about the person.
 
+The window of `PingPong.dmg` comes from `packaging/disk`. To change it, edit `background.svg` for the picture, or the places of the icons in `draw.sh`. Then run `packaging/disk/draw.sh <archivo-latin-standard-italic.woff2>` on your Mac, with the font from the package `@fontsource-variable/archivo` of the website, and commit what it makes.
+
 The workflow **Published** needs the secret `WEBSITE_DEPLOY_HOOK` of this repository. That is an address which can only start a build of the website. It comes from Cloudflare, under **pingpong-website**, **Settings**, **Builds**, **Deploy Hooks**, for the branch `trunk`.
 
 The workflow **Release** needs these secrets in the [environment](https://github.com/play-pingpong/pingpong-desktop/settings/environments) `release`, which only `trunk` can use:

@@ -33,6 +33,10 @@ xcrun stapler validate dist/PingPong.app
 disk=$(mktemp -d)
 cp -R dist/PingPong.app "$disk/"
 ln -s /Applications "$disk/Applications"
+# How the window looks, see packaging/disk/draw.sh
+mkdir "$disk/.background"
+cp packaging/disk/background.tiff "$disk/.background/"
+cp packaging/disk/DS_Store "$disk/.DS_Store"
 rm -f dist/PingPong.dmg
 hdiutil create -quiet -volname PingPong -srcfolder "$disk" -format ULFO dist/PingPong.dmg
 rm -rf "$disk"
