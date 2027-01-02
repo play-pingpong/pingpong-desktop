@@ -2,7 +2,7 @@
 
 use std::cell::Cell;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
 
 use gpui_kit::assets::IconName as Icons;
 use gpui_kit::component::button::*;
@@ -18,11 +18,12 @@ use crate::draft::Body;
 use crate::form::CONTROL;
 use crate::menu::row;
 use crate::project::{HOME, Kind, Node, Opened, Session, is_draft, join, name_of, short};
-use crate::space::{self, Found, Link, Space, State, Store, Target, look_at};
-use crate::transfer;
+use crate::space::{self, Copied, Found, Link, Space, State, Store, Target, look_at};
+use crate::{transfer, vault};
 
 pub type Act = Box<dyn Fn(&mut Main, &mut Window, &mut Context<Main>)>;
 type Work = Box<dyn FnOnce(&Opened) -> Result<Option<String>, String> + std::marker::Send>;
+type Then = Box<dyn FnOnce(&mut App) -> Task<Result<(), String>>>;
 
 /// What somebody wants to save in a collection
 #[derive(Clone)]
@@ -42,6 +43,8 @@ pub struct Job {
     pub is_new: bool,
     /// Sends the request afterwards, with this environment
     pub sends: Option<Option<String>>,
+    /// What follows in the keychain, once the files are changed
+    pub then: Option<Then>,
 }
 
 /// How something gets into the Trash. Tests don't fill the real one.
@@ -67,12 +70,18 @@ impl Main {
     }
 
     /// Where somebody was is no reason to bother them with a problem, so this can fail quietly
-    pub(super) fn remember(&self) {
+    pub(super) fn remember(&mut self) {
+        let stuck = self.stuck.iter();
+        let stuck = stuck.map(|(id, stuck)| (id.to_string(), stuck.clone()));
+        self.space_mut().stuck = stuck.collect();
         self.store.save(&self.state).ok();
     }
 
     /// Shows the active project, with what was open in it
     pub(super) fn enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let stuck = self.space().stuck.iter();
+        let stuck = stuck.map(|(id, stuck)| (id.clone().into(), stuck.clone()));
+        self.stuck = stuck.collect();
         let session = match Session::new() {
             Ok(session) => Arc::new(session),
             Err(problem) => {
@@ -168,6 +177,7 @@ impl Main {
             moves,
             is_new,
             sends: None,
+            then: None,
         });
         self.save(window, cx);
     }
@@ -186,6 +196,7 @@ impl Main {
                 moves,
                 is_new,
                 sends,
+                then,
             },
         ) = (self.space().clone(), job);
         let done = cx
@@ -193,6 +204,11 @@ impl Main {
             .spawn(async move { (work(&opened), space.open()) });
         cx.spawn_in(window, async move |this, cx| {
             let (done, opened) = done.await;
+            let then = then.filter(|_| done.is_ok());
+            let failed = match then.and_then(|then| cx.update(|_, cx| then(cx)).ok()) {
+                Some(then) => then.await.err(),
+                None => None,
+            };
             this.update_in(cx, |this, window, cx| {
                 if !this.is_open(&session) {
                     return;
@@ -218,10 +234,14 @@ impl Main {
                             moves: None,
                             is_new: false,
                             sends: None,
+                            then: None,
                         });
                     }
                     Ok(None) => {}
                     Err(problem) => this.problem = Some(problem.into()),
+                }
+                if let Some(problem) = failed {
+                    this.problem = Some(problem.into());
                 }
                 if is_new {
                     this.form
@@ -453,7 +473,12 @@ impl Main {
         }
         // Into the project that is still open
         self.save_now();
+        let last = self.space().clone();
         self.state = state;
+        let mut spaces = self.state.spaces.iter_mut();
+        if let Some(space) = spaces.find(|space| space.folder == last.folder) {
+            space.stuck = last.stuck;
+        }
         self.enter(window, cx);
     }
 
@@ -611,9 +636,32 @@ impl Main {
     ) {
         if self.is_free(cx) {
             let other = self.state.spaces[index].clone();
-            let work =
-                move |opened: &Opened| space::move_collection(opened, &id, &other).map(|()| None);
-            self.run(None, false, work, window, cx);
+            let (tell, copies) = mpsc::channel();
+            let work = move |opened: &Opened| {
+                tell.send(space::move_collection(opened, &id, &other)?).ok();
+                Ok(None)
+            };
+            let then = move |cx: &mut App| {
+                let copies = copies.try_recv().unwrap_or_default().into_iter();
+                let copies: Vec<_> = copies
+                    .map(|Copied { from, to, is_new }| vault::copy(&from, &to, is_new, cx))
+                    .collect();
+                cx.background_executor().spawn(async move {
+                    let mut done = Ok(());
+                    for copy in copies {
+                        done = copy.await.and(done);
+                    }
+                    done
+                })
+            };
+            self.jobs.push_back(Job {
+                work: Box::new(work),
+                moves: None,
+                is_new: false,
+                sends: None,
+                then: Some(Box::new(then)),
+            });
+            self.save(window, cx);
         }
     }
 
@@ -972,6 +1020,24 @@ impl Main {
         self.ask_name("Rename", name, "Rename", rename, window, cx);
     }
 
+    /// Everything but the secret values of a collection can come back from the Trash
+    pub(super) fn ask_delete(
+        &mut self,
+        id: String,
+        name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !id.ends_with(':') {
+            return self.delete(id, window, cx);
+        }
+        let text = "Its requests, suites and environments go with it. The values of its secret variables are deleted.";
+        let delete = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            this.delete(id.clone(), window, cx)
+        };
+        self.confirm_trash(name, text, delete, window, cx);
+    }
+
     pub(super) fn delete(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
         // What was typed in it goes with it. A collection starts the ids of everything in it.
         let is_in = |other: &SharedString| {
@@ -981,16 +1047,20 @@ impl Main {
         };
         self.unsaved.retain(|other, _| !is_in(other));
         self.stuck.retain(|other, _| !is_in(other));
-        if let Some(collection) = id.strip_prefix("home|").and_then(|id| id.strip_suffix(':')) {
-            Self::forget(self.secret_files(&format!("{collection}/")), cx);
-        }
-        self.run(
-            None,
-            false,
-            move |opened| space::remove(opened, &id, &trash).map(|()| None),
-            window,
-            cx,
-        );
+        let collection = id.strip_prefix("home|").and_then(|id| id.strip_suffix(':'));
+        let secrets = collection.map(|path| self.secret_files(&format!("{path}/")));
+        let then = move |cx: &mut App| {
+            Self::forget(secrets.unwrap_or_default(), cx);
+            Task::ready(Ok(()))
+        };
+        self.jobs.push_back(Job {
+            work: Box::new(move |opened| space::remove(opened, &id, &trash).map(|()| None)),
+            moves: None,
+            is_new: false,
+            sends: None,
+            then: Some(Box::new(then)),
+        });
+        self.save(window, cx);
     }
 
     fn ask_folder(&mut self, place: String, window: &mut Window, cx: &mut Context<Self>) {
@@ -1209,10 +1279,15 @@ impl Main {
                 Box::new(move |main, window, cx| main.unlink(&key, window, cx)),
             ));
         } else if is_request || is_folder || can_move {
-            let id = id.to_string();
+            let (id, name) = (id.to_string(), name.to_string());
+            let label = if is_collection {
+                "Move to Trash…"
+            } else {
+                "Move to Trash"
+            };
             menu = menu.separator().item(item(
-                "Move to Trash",
-                Box::new(move |main, window, cx| main.delete(id.clone(), window, cx)),
+                label,
+                Box::new(move |main, window, cx| main.ask_delete(id.clone(), &name, window, cx)),
             ));
         }
         menu

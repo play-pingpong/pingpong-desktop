@@ -1,12 +1,13 @@
 //! What the form of a request shows, and how it gets back into the file
 
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 /// An entry of a list as the file has it, together with the fields that the form doesn't show
 pub type Entry = Map<String, Value>;
 
 /// The parts of a request that can be edited. The rest of the file isn't touched.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Draft {
     /// `http` or `graphql`, or `request` for what a collection or folder gives to its requests
     pub part: String,
@@ -26,7 +27,7 @@ pub struct Draft {
     pub variables: Vec<Entry>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub enum Body {
     #[default]
     None,

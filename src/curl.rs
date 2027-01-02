@@ -1,6 +1,7 @@
 //! Reads a curl command into the form, and writes one that does the same as a request
 
 use serde_json::{Value, json};
+use url::form_urlencoded;
 
 use crate::draft::{Body, Draft, Entry, is_on, new_entry, text};
 
@@ -125,6 +126,21 @@ fn decode(text: &str) -> String {
     String::from_utf8_lossy(&decoded).into_owned()
 }
 
+/// The value of `--data-urlencode`, as curl sends it: `name=value`, `=value` or only the value. None for a file.
+fn encode(text: &str) -> Option<String> {
+    let (name, value) = match text.split_once('=') {
+        Some(("", value)) => (String::new(), value),
+        Some((name, value)) => (format!("{name}="), value),
+        None if text.contains('@') => return None,
+        None => (String::new(), text),
+    };
+    let value: String = form_urlencoded::byte_serialize(value.as_bytes()).collect();
+    // A variable stays one
+    let value = value.replace('+', "%20");
+    let value = value.replace("%7B%7B", "{{").replace("%7D%7D", "}}");
+    Some(name + &value)
+}
+
 /// Puts a command into a request. Nothing is changed when a part of it can't be kept.
 pub fn read(command: &str, draft: &mut Draft) -> Result<(), String> {
     let mut method = None;
@@ -195,10 +211,13 @@ pub fn read(command: &str, draft: &mut Draft) -> Result<(), String> {
                 data.push(value);
             }
             "-d" | "--data" | "--data-ascii" | "--data-binary" | "--data-raw" | "--data-urlencode" => {
-                if value.starts_with('@') && name != "--data-raw" {
-                    return Err("This command sends a file, which PingPong can't take from it.".into());
-                }
-                data.push(value);
+                let value = match name.as_str() {
+                    "--data-raw" => Some(value),
+                    "--data-urlencode" => encode(&value),
+                    _ => Some(value).filter(|value| !value.starts_with('@')),
+                };
+                let file = "This command sends a file, which PingPong can't take from it.";
+                data.push(value.ok_or(file)?);
             }
             "-F" | "--form" => return Err("This command sends a form with files. Forms with files can only be changed in the file yet.".into()),
             _ => return Err(format!("PingPong doesn't know {name} of this command.")),
@@ -394,8 +413,26 @@ mod tests {
             draft.body,
             Body::Form(vec![entry("a", "1 2"), entry("b", "&")])
         );
+        // Everything in such a value belongs to it
+        let command = "curl a.test --data-urlencode 'mail=ann+shop@a.test' --data-urlencode 'q=50% {{salt}} & =pepper'";
+        read(command, &mut draft).unwrap();
+        let fields = [
+            entry("mail", "ann+shop@a.test"),
+            entry("q", "50% {{salt}} & =pepper"),
+        ];
+        assert_eq!(draft.body, Body::Form(fields.to_vec()));
+        let mut again = Draft::default();
+        read(&write(&draft, &[], None), &mut again).unwrap();
+        assert_eq!(again.body, draft.body);
+        read(&format!("{command} -G"), &mut again).unwrap();
+        assert_eq!(
+            again.url(),
+            "http://a.test?mail=ann%2Bshop%40a.test&q=50%25%20{{salt}}%20%26%20%3Dpepper"
+        );
+
         let before = draft.clone();
         for command in [
+            "curl --data-urlencode mail@file.txt https://a.test",
             "curl -F a=@b https://a.test",
             "curl 'https://a.test",
             "curl -d @x https://a.test",

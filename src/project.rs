@@ -78,6 +78,8 @@ pub struct Session {
     /// What requests saved from their answers, for one collection and environment. A login of one environment must
     /// never reach the servers of another.
     saved: Mutex<Saved>,
+    /// Each is asked for again only when it ends, or when a server doesn't take it any more
+    tokens: Tokens,
 }
 
 pub struct Answer {
@@ -467,7 +469,6 @@ impl Opened {
         environment: Option<String>,
         secrets: &Secrets,
         session: &Session,
-        tokens: &Tokens,
         is_cancelled: &AtomicBool,
     ) -> Answer {
         let last = RefCell::new(None);
@@ -496,7 +497,7 @@ impl Opened {
                     },
                     read_file: &|file| read_file(&root.folder.join(&collection.path), file),
                     row: saved.as_ref(),
-                    tokens,
+                    tokens: &session.tokens,
                 };
                 let result = Run::new(&collection.project, options)?.request(&path);
                 Ok((collection, path, place, result))
@@ -505,6 +506,9 @@ impl Opened {
             Ok(ran) => ran,
             Err(problem) => return Answer::without(id, problem),
         };
+        if result.status == Some(401) {
+            session.tokens.clear();
+        }
         // An error can come after the answer, or before the request was sent at all, when only its token arrived
         let incoming = last
             .take()
@@ -644,6 +648,7 @@ impl Session {
         Ok(Session {
             client,
             saved: Mutex::new(Saved::from([(place, values)])),
+            tokens: Tokens::default(),
         })
     }
 
@@ -876,7 +881,8 @@ pub mod tests {
                 reader.read_exact(&mut body).unwrap();
                 log.lock().unwrap().push(head.clone());
                 let (kind, body) = answer(&head);
-                write!(stream, "HTTP/1.1 200 OK\r\ncontent-type: {kind}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", body.len()).unwrap();
+                let status = if head.contains(" /401 ") { 401 } else { 200 };
+                write!(stream, "HTTP/1.1 {status} OK\r\ncontent-type: {kind}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", body.len()).unwrap();
                 stream.write_all(&body).unwrap();
             }
         });
@@ -991,7 +997,6 @@ pub mod tests {
                 environment,
                 &Secrets::new(),
                 &session,
-                &Tokens::default(),
                 &AtomicBool::default(),
             )
         };
@@ -1019,13 +1024,12 @@ pub mod tests {
         ]);
         let (opened, session) = (open(&folder.0), Session::new().unwrap());
         for _ in 0..2 {
-            let (secrets, tokens) = (Secrets::new(), Tokens::default());
+            let secrets = Secrets::new();
             let answer = opened.send(
                 "p|:login.yml",
                 Some("dev".into()),
                 &secrets,
                 &session,
-                &tokens,
                 &IS_CANCELLED,
             );
             assert!(answer.incoming.is_none());
@@ -1033,6 +1037,34 @@ pub mod tests {
         let place = ("p|:".to_string(), Some("dev".to_string()));
         assert!(session.values(&place).is_empty());
         assert_eq!(asked.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn asks_for_a_token_only_when_it_needs_one() {
+        let (address, asked) = serve(|_| {
+            let token = br#"{"access_token":"t","expires_in":3600}"#;
+            ("application/json", token.to_vec())
+        });
+        let request = |path: &str| {
+            format!(
+                "info:\n  name: A\n  type: http\nhttp:\n  method: GET\n  url: {address}/{path}\n  auth:\n    type: oauth2\n    flow: client_credentials\n    accessTokenUrl: {address}/token\n    credentials:\n      clientId: me\n      clientSecret: secret\n"
+            )
+        };
+        let folder = TestFolder::new(&[
+            COLLECTION,
+            ("a.yml", &request("a")),
+            ("b.yml", &request("401")),
+        ]);
+        let (opened, session) = (open(&folder.0), Session::new().unwrap());
+        for name in ["a", "a", "b", "a"] {
+            let (id, never) = (format!("p|:{name}.yml"), AtomicBool::default());
+            opened.send(&id, None, &Secrets::new(), &session, &never);
+        }
+        let asked = asked.lock().unwrap();
+        let asked: Vec<_> = asked.iter().map(|it| it.split(' ').nth(1)).collect();
+        // The server didn't take it any more the third time
+        let expected = ["/token", "/a", "/a", "/401", "/token", "/a"];
+        assert_eq!(asked, expected.map(Some));
     }
 
     #[test]
@@ -1048,7 +1080,6 @@ pub mod tests {
             None,
             &Secrets::new(),
             &Session::new().unwrap(),
-            &Tokens::default(),
             &AtomicBool::default(),
         );
         let asked = asked.lock().unwrap();

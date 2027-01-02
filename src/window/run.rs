@@ -18,6 +18,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use pingpong_core::{Row, parse_rows};
 
 use super::history::status_tag;
 use super::picker::{Picked, Picker};
@@ -26,7 +27,6 @@ use super::{Main, message, method_label, name_of_node};
 use crate::form::CONTROL;
 use crate::history::{self, moment};
 use crate::project::{Kind, Node, is_run, method_and_url, owner_of, run_of};
-use crate::rows::{self, Row};
 use crate::run::{
     self, Control, Event, Item, MOST_DELAY, MOST_ROUNDS, MOST_TOGETHER, Outcome, PastRun, Plan,
     Setup, Target,
@@ -758,7 +758,8 @@ impl Main {
                 }
                 let text = std::fs::read_to_string(&file).map_err(|error| error.to_string())?;
                 let ending = file.extension().unwrap_or_default();
-                rows::read(&text, ending.eq_ignore_ascii_case("json"))
+                parse_rows(&text, ending.eq_ignore_ascii_case("json"))
+                    .map_err(|problem| format!("{problem}."))
             };
             read()
                 .map(|rows| (name.clone(), rows))

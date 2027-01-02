@@ -140,6 +140,7 @@ impl Main {
             moves: None,
             is_new: false,
             sends: None,
+            then: None,
         })
     }
 

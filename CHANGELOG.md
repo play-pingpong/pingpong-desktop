@@ -10,6 +10,20 @@ PingPong updates itself from now on.
 - Before a new version is put in place, the app checks that it really comes from us, with the signature that Apple checks too.
 - **What's New** in the Help menu shows what each version brought. After an update, there is a link at the bottom.
 
+Nothing gets lost any more:
+
+- The secret values of a collection go with it when you move it to another project.
+- PingPong asks before it moves a collection to the Trash, because its secret values can't come back from there.
+- Changes that couldn't be saved are still there after you quit, and PingPong asks about them again.
+- A `#` in the value of a variable, such as `C# and Go`, doesn't cut off the address.
+
+And smaller things:
+
+- One file or folder that can't be read doesn't keep the rest of a project from opening.
+- A cURL command with `--data-urlencode` keeps a `+` or `&` in its values when you paste it.
+- OAuth 2.0 asks for a new token only when the last one is no longer good.
+- A number such as `2.0` in a JSON data file is sent as `2`, as on the command line.
+
 You have 0.1.0? It can't do this yet, so please download this version one last time and drag it to Applications. Your projects, history and settings stay.
 
 For macOS 13 or newer and Macs with an Apple chip.

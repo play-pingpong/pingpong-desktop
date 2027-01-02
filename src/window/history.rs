@@ -244,6 +244,7 @@ impl Main {
             moves: None,
             is_new: false,
             sends: environment,
+            then: None,
         });
         self.save(window, cx);
     }
