@@ -1,0 +1,12 @@
+<!-- The disk that PingPong.dmg puts on the desktop: orange with the sign of the app, a net along its front, and the ball as its light -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <path fill="#0d0b0a" d="M238 72H786A76 76 0 0 1 862 142L892 858A86 86 0 0 1 806 952H218A86 86 0 0 1 132 858L162 142A76 76 0 0 1 238 72Z"/>
+  <path fill="#fb4414" d="M238 72H786A76 76 0 0 1 862 142L886 740A60 60 0 0 1 826 800H198A60 60 0 0 1 138 740L162 142A76 76 0 0 1 238 72Z"/>
+  <path fill="#fffdf2" d="M137 772A60 60 0 0 0 198 812H826A60 60 0 0 0 887 772L888 790A62 62 0 0 1 826 828H198A62 62 0 0 1 136 790Z"/>
+  <g transform="translate(132 72) scale(.6)">
+    <path fill="#fffdf2" fill-rule="evenodd" d="M471,386C476,370 483,365 495,360C553,338 607,325 653,325C781,325 887,411 887,549C887,689 780,817 630,817C567,817 531,805 492,777C473,838 460,900 453,968C450,998 430,1008 387,1008C362,1008 308,1003 285,990C264,984 254,963 270,941C299,891 321,844 340,778ZM531,574C531,634 580,683 636,683C704,683 757,620 757,558C757,498 715,453 653,453C590,453 531,508 531,574Z"/>
+    <circle cx="920.5" cy="329.5" r="83.5" fill="#0d0b0a"/>
+  </g>
+  <circle cx="800" cy="888" r="26" fill="#fb4414"/>
+  <path stroke="#fffdf2" stroke-width="7" d="M212 870H700M212 888H700M212 906H700"/>
+</svg>

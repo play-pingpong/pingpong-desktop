@@ -37,9 +37,16 @@ ln -s /Applications "$disk/Applications"
 mkdir "$disk/.background"
 cp packaging/disk/background.tiff "$disk/.background/"
 cp packaging/disk/DS_Store "$disk/.DS_Store"
+packaging/icns.sh packaging/disk/icon.svg "$disk/.VolumeIcon.icns"
 rm -f dist/PingPong.dmg
-hdiutil create -quiet -volname PingPong -srcfolder "$disk" -format ULFO dist/PingPong.dmg
-rm -rf "$disk"
+work=$(mktemp -d)
+hdiutil create -quiet -volname PingPong -srcfolder "$disk" -format UDRW "$work/disk.dmg"
+# Finder only looks for the icon of a disk that is marked with C, and the mark can only be set on the disk itself
+hdiutil attach -quiet -nobrowse -mountpoint "$work/disk" "$work/disk.dmg"
+SetFile -a C "$work/disk"
+hdiutil detach -quiet "$work/disk"
+hdiutil convert -quiet "$work/disk.dmg" -format ULFO -o dist/PingPong.dmg
+rm -rf "$disk" "$work"
 codesign --sign "$SIGN_AS" --timestamp dist/PingPong.dmg
 
 answer=$(notary submit dist/PingPong.dmg --wait 2>&1) || true
